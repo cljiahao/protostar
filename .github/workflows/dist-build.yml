@@ -44,7 +44,12 @@ jobs:
             skill_dir=$(basename "$(dirname "$skill_file")")
             first_line=$(head -1 "$skill_file")
             if [ "$first_line" != "---" ]; then
-              echo "SKIP: $skill_file (no YAML frontmatter — internal utility)"
+              echo "FAIL: $skill_file — no YAML frontmatter"
+              failed=1
+              continue
+            fi
+            if grep -q '^user-invocable: false$' "$skill_file"; then
+              echo "SKIP: $skill_file (agent utility)"
               continue
             fi
             name=$(grep -m1 '^name:' "$skill_file" | sed 's/name:[[:space:]]*//' | tr -d '"')

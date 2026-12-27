@@ -699,7 +699,8 @@ jobs:
           for skill_file in skills/*/SKILL.md; do
             first_line=$(head -1 "$skill_file")
             if [ "$first_line" != "---" ]; then
-              echo "SKIP: $skill_file (no YAML frontmatter — internal utility)"
+              echo "FAIL: $skill_file — no YAML frontmatter"
+              failed=1
               continue
             fi
 
@@ -707,7 +708,8 @@ jobs:
             description=$(grep -m1 '^description:' "$skill_file" | sed 's/description:[[:space:]]*//' | tr -d '"')
 
             file_ok=1
-            if [ -z "$name" ]; then
+            # an agent utility (user-invocable: false) is read with cat and has no name
+            if [ -z "$name" ] && ! grep -q '^user-invocable: false$' "$skill_file"; then
               echo "FAIL: $skill_file — missing 'name' in frontmatter"
               failed=1
               file_ok=0

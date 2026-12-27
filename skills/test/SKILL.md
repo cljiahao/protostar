@@ -1,8 +1,10 @@
-<!-- ref: test/SKILL.md
-     loaded-by: agent — not a registered skill; cat directly when a test step is needed
-     prereq: Project identified. Do not invoke this file directly — it is catted directly by agents as a de-registered utility. -->
-
-> `<skill-dir>` = the directory you just catted this file from (this utility is not a registered skill, so no "Base directory" line is printed) — substitute that absolute path; it is **not** a shell variable.
+---
+description: Agent utility to write and run tests; read with cat.
+disable-model-invocation: true
+user-invocable: false
+---
+<!-- ref: test/SKILL.md — agent utility: cat it, do not invoke it. prereq: project identified. -->
+> `<skill-dir>` = the directory you catted this file from (no "Base directory" line is printed); substitute that absolute path, it is **not** a shell variable.
 
 `cat "<skill-dir>/implementation.md"`
 

@@ -70,6 +70,7 @@ for ok in README.md CHANGELOG.md FUTURE.md CONTRIBUTING.md docs/a.md docs/sub/de
 done
 repo p13; echo b >> "$R/AGENTS.md"; probe "probe 13: AGENTS.md is full" full
 repo p13b; echo b >> "$R/README.md"; echo b > "$R/CLAUDE.md"; probe "probe 13: CLAUDE.md is full" full
+repo p13g; mkdir -p "$R/.claude"; echo b > "$R/.claude/CLAUDE.md"; probe "probe 13: .claude/CLAUDE.md is full" full
 repo p13c; mkdir -p "$R/.github/workflows" "$R/adapters/a" "$R/tests"; echo b > "$R/.github/workflows/a.yml"; probe "probe 13: .github is full" full
 repo p13d; mkdir -p "$R/adapters/a"; echo b > "$R/adapters/a/b.md"; probe "probe 13: adapters/**/*.md is full" full
 repo p13e; mkdir -p "$R/tests"; echo b > "$R/tests/a.md"; probe "probe 13: tests/**/*.md is full" full

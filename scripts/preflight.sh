@@ -4,7 +4,7 @@
 # and a pass here does not make a head mergeable.
 #
 # Usage: bash scripts/preflight.sh [--changed [<base-ref>]] [--body <file>]
-#   Runs the sixteen checks below in order, prints one `ok` or `FAIL` line per check with the seconds it took,
+#   Runs the seventeen checks below in order, prints one `ok` or `FAIL` line per check with the seconds it took,
 #   and runs every check even after one failed. A failed check also prints the last 15 lines of its output.
 #   --changed [<base-ref>]  after the checks, print (never run) the gates scripts/run-gates.sh selects for
 #                           the paths changed since the merge base of <base-ref> (default origin/main) and
@@ -13,13 +13,18 @@
 #                           threat model, allow-list design and probe list sections when the diff touches a
 #                           gate path (that script owns the gate-path rule; this one only calls it). The
 #                           base is the one --changed names, else origin/main.
+# One check, `claude plugin validate . --strict`, needs the Claude Code CLI, which CI does not install: without
+#   `claude` on PATH it prints a `SKIP` line, and the last line counts it. It is the only check that may skip.
+#   It refuses any non-zero exit of that command. It does not report a problem the installed Claude Code version
+#   does not report. The CI half is scripts/validate-manifest.sh (frontmatter and description in every SKILL.md,
+#   no root CLAUDE.md).
 # Exit 0 every check passed, 1 a check failed, 2 the script cannot run (unknown argument, missing option
 #   value, unreadable body file, not run from a repository checkout).
 #
 # Design: the list of checks is the literal list of `run_check` lines below, a closed allow-list. It is not
 #   read from the environment or from a file, there is no option or environment variable that skips or
 #   reorders a check, and an unknown argument is exit 2. A check whose script file (or program) is missing
-#   is a FAIL, never a skip. scripts/preflight.test.sh pins the list to these sixteen commands, in this order.
+#   is a FAIL, never a skip (except the one named above). scripts/preflight.test.sh pins the list to these seventeen commands, in this order.
 # Not caught: a change that edits this script itself (CI runs the change's own copy, so review covers it);
 #   a check that passes here and fails in CI because CI runs more (the full gate set, other tool versions;
 #   the versions of shellcheck and actionlint are the exception: they are pinned in scripts/shellcheck-version.txt
@@ -75,6 +80,7 @@ fi
 
 total=0
 failed=0
+skipped=0
 
 # emit <label> <exit code> <seconds> <output>: one result line, then the last 15 lines of a failure.
 emit() {
@@ -111,6 +117,17 @@ run_check() {
   emit "$cmd" "$rc" $((SECONDS - start)) "$out"
 }
 
+# run_optional <program> '<command>': SKIP, said out loud, when the program is not installed; else run_check.
+run_optional() {
+  if ! command -v "$1" > /dev/null 2>&1; then
+    total=$((total + 1))
+    skipped=$((skipped + 1))
+    printf 'SKIP       %s (%s is not installed; run it where it is before a release)\n' "$2" "$1"
+    return
+  fi
+  run_check "$1" "$2"
+}
+
 run_check scripts/lint-skills.sh 'bash scripts/lint-skills.sh skills/'
 run_check scripts/check-versions.sh 'bash scripts/check-versions.sh'
 run_check scripts/validate-manifest.sh 'STRICT_DOC_SYNC=1 bash scripts/validate-manifest.sh .claude-plugin'
@@ -129,6 +146,7 @@ run_check scripts/check-tests-wired.sh 'bash scripts/check-tests-wired.sh'
 run_check scripts/check-template-comments.sh 'bash scripts/check-template-comments.sh'
 run_check scripts/check-golden.sh 'bash scripts/check-golden.sh'
 run_check scripts/changelog-check.sh 'bash scripts/changelog-check.sh origin/main || { echo "CI job changelog-fragment.yml: Require a changelog fragment"; exit 1; }'
+run_optional claude 'claude plugin validate . --strict'
 
 if [ -n "$body" ]; then
   if [ ! -f scripts/process-rule-checks.sh ]; then
@@ -163,5 +181,9 @@ if [ "$failed" -gt 0 ]; then
   echo "preflight: $failed of $total checks FAILED"
   exit 1
 fi
-echo "preflight: all $total checks ok"
+if [ "$skipped" -gt 0 ]; then
+  echo "preflight: $((total - skipped)) of $total checks ok, $skipped SKIPPED (not a full pass)"
+else
+  echo "preflight: all $total checks ok"
+fi
 exit 0

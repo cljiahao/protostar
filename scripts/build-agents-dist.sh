@@ -67,8 +67,8 @@ else
 fi
 
 # Un-namespace registered skill names: `name: protostar:<x>` -> `name: <x>`.
-# Agent-utility SKILL.md files (test/review/cleanup) carry a <!-- ref: --> header instead of
-# `name:` frontmatter, so they are untouched — they remain catted-by-path, which still resolves.
+# Agent-utility SKILL.md files (test/review/cleanup) have `user-invocable: false` and no
+# `name:` in their frontmatter, so they are untouched — they remain catted-by-path, which still resolves.
 renamed=0
 while IFS= read -r f; do
   if grep -qE '^name:[[:space:]]*protostar:' "$f"; then

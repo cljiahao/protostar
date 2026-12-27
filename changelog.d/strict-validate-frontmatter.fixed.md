@@ -1,0 +1,2 @@
+- `claude plugin validate . --strict` no longer warns about the `test`, `review` and `cleanup` utility skills: each has frontmatter that hides it from the model and the slash menu. `scripts/preflight.sh` runs the strict command (skipped, and said so, without `claude`), and CI fails a `SKILL.md` with no frontmatter or description.
+- This repository's own `CLAUDE.md` moved to `.claude/CLAUDE.md`, so the strict command passes. CI fails a root `CLAUDE.md`. Scaffolded projects keep theirs.
