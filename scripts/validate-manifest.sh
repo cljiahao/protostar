@@ -209,6 +209,19 @@ check_name_consistency() {
   fi
 }
 
+check_no_root_claude_md() {
+  # `claude plugin validate --strict` warns about a CLAUDE.md at the plugin root: a plugin does not ship it
+  # as context. This repo's own instructions live in .claude/CLAUDE.md.
+  header "No CLAUDE.md at the plugin root"
+  local root
+  root="$(_repo_root)"
+  if [[ -e "$root/CLAUDE.md" || -L "$root/CLAUDE.md" ]]; then
+    fail "CLAUDE.md at the plugin root — move it to .claude/CLAUDE.md"
+  else
+    pass "no root CLAUDE.md"
+  fi
+}
+
 # ── SKILL.md frontmatter ───────────────────────────────────────────────────────
 
 check_skill_frontmatter() {
@@ -400,6 +413,7 @@ check_marketplace_version_and_source_consistency
 echo ""
 echo "CONSISTENCY"
 check_name_consistency
+check_no_root_claude_md
 check_skill_frontmatter
 
 echo ""

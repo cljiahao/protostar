@@ -318,6 +318,20 @@ skill_case fm-no-description 1 "util/SKILL.md — missing 'description:'" '---\n
 skill_case fm-utility-visible-to-model 1 "utility missing 'disable-model-invocation: true'" '---\ndescription: u\nuser-invocable: false\n---\n'
 skill_case fm-registered-no-name 1 "util/SKILL.md — missing 'name:'" '---\ndescription: u\n---\nname: in the body\n'
 
+echo "case 8h: no CLAUDE.md at the plugin root; .claude/CLAUDE.md is fine"
+d=$(mk_real c8h)
+mkdir -p "$d/.claude" && echo '@../AGENTS.md' > "$d/.claude/CLAUDE.md"
+run_in "$d"
+check 0 "$RC" ".claude/CLAUDE.md only: exit 0"
+for kind in file dangling-link; do
+  d=$(mk_real "c8h-$kind")
+  if [[ "$kind" == file ]]; then echo x > "$d/CLAUDE.md"; else ln -s nowhere "$d/CLAUDE.md"; fi
+  run_in "$d"
+  check 1 "$RC" "root CLAUDE.md ($kind): exit 1"
+  OUT=$(cd "$d" && bash scripts/validate-manifest.sh .claude-plugin 2>&1)
+  check 1 "$(count_lines 'CLAUDE.md at the plugin root — move it')" "root CLAUDE.md ($kind): the finding is named"
+done
+
 echo "case 7: the literal list in the real script"
 want=$(cat <<'WANT'
 bash scripts/lint-skills.sh skills/

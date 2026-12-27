@@ -16,7 +16,8 @@
 # One check, `claude plugin validate . --strict`, needs the Claude Code CLI, which CI does not install: without
 #   `claude` on PATH it prints a `SKIP` line, and the last line counts it. It is the only check that may skip.
 #   It refuses any non-zero exit of that command. It does not report a problem the installed Claude Code version
-#   does not report. The CI half is scripts/validate-manifest.sh (frontmatter and description in every SKILL.md).
+#   does not report. The CI half is scripts/validate-manifest.sh (frontmatter and description in every SKILL.md,
+#   no root CLAUDE.md).
 # Exit 0 every check passed, 1 a check failed, 2 the script cannot run (unknown argument, missing option
 #   value, unreadable body file, not run from a repository checkout).
 #

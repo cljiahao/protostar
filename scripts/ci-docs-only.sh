@@ -7,7 +7,7 @@
 # heavy test jobs because it was misjudged as docs.
 # Design: an allow-list. `docs-only` needs every changed path to match one of
 #   README.md  CHANGELOG.md  FUTURE.md  CONTRIBUTING.md  docs/**/*.md  changelog.d/*.md
-# and nothing else. skills/**, AGENTS.md, CLAUDE.md, adapters/**, .github/**, scripts/** and tests/** are never docs.
+# and nothing else. skills/**, AGENTS.md, .claude/CLAUDE.md, adapters/**, .github/**, scripts/** and tests/** are never docs.
 # A path may hold only letters, digits and . _ / - (no space, newline, quote, backslash), has no empty, `.` or `..`
 # component, and for docs/** and changelog.d/ ends in `.md`. A changed file whose old or new mode is a symlink or a
 # submodule is `full`. Renames are read as a delete plus an add (--no-renames), so both ends are checked.

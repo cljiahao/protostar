@@ -112,7 +112,7 @@ run_guard '{"tool_input":{"file_path":"docs/.Env.Example"}}'
 expect_exit "Tier1 exemption is case-insensitive" 0 "$code"
 
 echo "== (g) Tier 2 instruction files =="
-for f in CONSTITUTION.md docs/constitution.md Claude.md GEMINI.md .claude/rules/nextjs.md .claude/skills/tc-audit/SKILL.md .claude-plugin/plugin.json scripts/bash-guard.sh; do
+for f in CONSTITUTION.md docs/constitution.md Claude.md .claude/CLAUDE.md GEMINI.md .claude/rules/nextjs.md .claude/skills/tc-audit/SKILL.md .claude-plugin/plugin.json scripts/bash-guard.sh; do
   run_guard "{\"tool_input\":{\"file_path\":\"$f\"}}"
   expect_contains "Tier2 $f ask" "\"permissionDecision\":\"ask\"" "$out"
 done

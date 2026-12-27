@@ -106,7 +106,7 @@ If the audit surfaced a new class of issue, make it recur-proof:
 
 ```bash
 head -1 AGENTS.md | grep -q 'protostar: plugin@' && echo OK || echo "FAIL: AGENTS.md marker"
-grep -q '^@AGENTS.md' CLAUDE.md && echo OK || echo "FAIL: CLAUDE.md"
+grep -q '^@../AGENTS.md' .claude/CLAUDE.md && echo OK || echo "FAIL: .claude/CLAUDE.md"
 for f in .claude/settings.json .claude/harness.json; do [ -f "$f" ] && echo "OK: $f" || echo "FAIL: $f missing"; done
 bash scripts/validate-manifest.sh
 ```
