@@ -9,7 +9,8 @@
 #
 # The SKILL.md and root CLAUDE.md checks guard against a contributor's mistake, not a hostile author.
 # They do not catch a description that is inaccurate, or new rules of later Claude Code versions.
-# An empty description is: nothing, a comment, a quoted blank, null, ~ or a block scalar (| or >).
+# An empty description is: nothing, a comment, a quoted blank, null, ~,
+# a block scalar (| or >) or text that starts on the line after `description:`.
 #
 # Exit 0 = all checks pass. Exit 1 = one or more failures.
 

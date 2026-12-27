@@ -358,7 +358,7 @@ step_script() {
     inrun { match($0, /^ */); if ($0 != "" && RLENGTH <= ind) exit; print substr($0, ind + 3) }
   ' "$REPO_ROOT/.github/workflows/$1"
 }
-step_case() { # step_case <label> <workflow> <step> <want rc> <SKILL.md printf format>
+step_case() { # step_case <label> <workflow> <step> <want rc> <SKILL.md printf format> [reason in the output]
   d="$T/step-$1"
   mkdir -p "$d/skills/demo"
   # shellcheck disable=SC2059 # the argument is the format
@@ -367,10 +367,11 @@ step_case() { # step_case <label> <workflow> <step> <want rc> <SKILL.md printf f
   check 1 "$([[ -s "$d/step.sh" ]] && echo 1)" "$1: the step is found"
   OUT=$(cd "$d" && OUT_DIR="$d/skills" bash -e step.sh 2>&1)
   check "$4" "$?" "$1: exit $4"
+  [[ -z "${6:-}" ]] || check 1 "$(count_lines "$6")" "$1: the reason is named"
 }
-for w in "validate|validate-skills.yml|Validate SKILL.md frontmatter" "dist|dist-build.yml|Sanity-check generated SKILL.md name/folder match"; do
-  IFS='|' read -r label file step <<< "$w"
-  step_case "$label-body-text" "$file" "$step" 1 '---\ndescription: u\n---\nuser-invocable: false\n'
+for w in "validate|validate-skills.yml|Validate SKILL.md frontmatter|missing 'name' in frontmatter" "dist|dist-build.yml|Sanity-check generated SKILL.md name/folder match|no 'name' in frontmatter after dist build"; do
+  IFS='|' read -r label file step reason <<< "$w"
+  step_case "$label-body-text" "$file" "$step" 1 '---\ndescription: u\n---\nuser-invocable: false\n' "$reason"
   step_case "$label-utility" "$file" "$step" 0 "$util"
 done
 
