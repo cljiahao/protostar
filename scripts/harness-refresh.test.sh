@@ -1302,6 +1302,44 @@ if [ "$(id -u)" -ne 0 ]; then
   check "base copy fails: partial marker present" 1 "$(grep -c '"refresh": "partial"' "$T/m2-f3/.claude/harness.json")"
   chmod u+w "$T/m2-f3/.claude/.harness-base/scripts"
 fi
+# a .bak that exists is read in full, or recovery stops before anything is written
+echo "case: recovery with a damaged .bak"
+BD="$T/m2-bk"
+seed "$BD" nestjs
+rm -f "$BD/.claude/harness.json" "$BD/.claude/seeded-paths.txt"
+B="$BD/.claude/harness.json.bak"
+recover() { rm -f "$BD/.claude/harness.json" "$BD/.claude/seeded-paths.txt"; out=$(TC_STACK=nestjs TC_PART=manifest bash "$COPY" "$BD" 2>&1); rc=$?; }
+refused() { # refused <name> <text the message holds>
+  recover
+  check "$1: recovery stops" 1 $rc
+  contains "$1: the message says why" "$2" "$out"
+  check "$1: nothing is written" "" "$(cd "$BD/.claude" && ls harness.json seeded-paths.txt harness.json.tmp.* seeded-paths.txt.* 2>/dev/null)"
+}
+printf '{ "protostar_version": "7.0.0" }\n' >"$BD/.claude/elsewhere.json"
+ln -s elsewhere.json "$B"; refused "symlinked .bak" "harness.json.bak is a symlink"; rm -f "$B"
+ln -s no-such-file "$B"; refused "dangling .bak" "harness.json.bak is a symlink"; rm -f "$B"
+mkdir "$B"; refused "folder .bak" "not a regular file"; rmdir "$B"
+if [ "$(id -u)" -ne 0 ]; then
+  printf '{ "protostar_version": "7.0.0" }\n' >"$B"; chmod a-r "$B"
+  refused "unreadable .bak" "cannot be read"; rm -f "$B"
+fi
+printf '{ "x": { "protostar_version": "7.0.0" } }\n' >"$B"; refused "nested version key" "protostar_version inside another object"
+printf '{ "protostar_version": "7.0.0", "x": [ { "templatecentral_version": "7.0.0" } ] }\n' >"$B"; refused "nested older key" "templatecentral_version inside another object"
+printf '{ "protostar_version": "7.0.0", "templatecentral_version": "6.0.0" }\n' >"$B"; refused "two different versions" "protostar_version and templatecentral_version differ"
+printf '{ "protostar_version": "7.0" }\n' >"$B"; refused "short version" "protostar_version is not x.y.z"
+printf '{ "templatecentral_version": 7 }\n' >"$B"; refused "number version" "templatecentral_version is not x.y.z"
+printf '{ "protostar_version": "7.0.0",\n' >"$B"; refused "cut-off .bak" "is cut off"
+printf '{\r\n "protostar_version"\n:\n"7.0.0" ,"templatecentral_version":"7.0.0"\r\n}\r\n' >"$B"; recover
+check "spaced keys and values: exits 0" 0 $rc
+check "spaced keys and values: the version is kept" "7.0.0" "$(verof "$BD")"
+printf '{ "protostar_version": "%s", "refresh": "partial" }\n' "$CURVER" >"$B"; recover
+check "partial .bak at the current version: exits 0" 0 $rc
+check "partial .bak at the current version: version" "$CURVER" "$(verof "$BD")"
+check "partial .bak at the current version: mark kept" 1 "$(grep -c '"refresh": "partial"' "$BD/.claude/harness.json")"
+printf '{ "stack": "nestjs" }\n' >"$B"; recover
+check "no version key: exits 0" 0 $rc
+check "no version key: records 0.0.0" "0.0.0" "$(verof "$BD")"
+check "no version key: marked partial" 1 "$(grep -c '"refresh": "partial"' "$BD/.claude/harness.json")"
 # a tampered .bak never lets a weakened hash stand as current; the legitimate .bak above (m2-rw) keeps its old hash
 echo "case: recovery with a tampered .bak"
 seed "$T/m2-tb" nestjs
