@@ -59,16 +59,16 @@ Protostar seeds project-scoped skills into every scaffolded project. Understandi
 
 ## CLAUDE.md and subagents
 
-`CLAUDE.md` = `@AGENTS.md` — Claude Code expands this fully at session start for the main agent.
+`.claude/CLAUDE.md` = `@../AGENTS.md` — Claude Code expands this fully at session start for the main agent.
 
-**Subagent blind spot:** The built-in `Explore` and `Plan` subagents skip CLAUDE.md (and its `@AGENTS.md` import) by built-in behavior. Custom subagents receive it by default, but any custom subagent can opt out with `omitClaudeMd: true` in its definition (CC v2.1.271+). AGENTS.md must therefore be self-contained and not rely on CLAUDE.md being loaded — and a custom agent that sets `omitClaudeMd` must restate any constraints it needs in its own prompt. All routing instructions belong in AGENTS.md, not CLAUDE.md.
+**Subagent blind spot:** The built-in `Explore` and `Plan` subagents skip CLAUDE.md (and its `@../AGENTS.md` import) by built-in behavior. Custom subagents receive it by default, but any custom subagent can opt out with `omitClaudeMd: true` in its definition (CC v2.1.271+). AGENTS.md must therefore be self-contained and not rely on CLAUDE.md being loaded — and a custom agent that sets `omitClaudeMd` must restate any constraints it needs in its own prompt. All routing instructions belong in AGENTS.md, not CLAUDE.md.
 
 ## Cross-tool portability
 
 **Claude Code is the primary, non-negotiable target** (marketplace install + full `.claude/hooks/` harness). Beyond that, Protostar rides two cross-vendor open standards so its skills also work in OpenCode, Codex, and Antigravity unchanged — keep contributions on-standard:
 
 - **SKILL.md is portable.** Reference bundled/sibling files only via the `<skill-dir>` placeholder — the skill's own directory, which every compliant tool surfaces to the agent at invocation (CC/OpenCode print "Base directory for this skill", Codex injects the skill's `(file: …)` path). Do not hardcode `$HOME/.claude/plugins/…` and do not use `${CLAUDE_SKILL_DIR}` (empty in agent-run ```bash``` blocks — CC only fills it for `!`-injection). Lint-enforced. See `skills/CONVENTIONS.md` §1.
-- **AGENTS.md is the universal layer** (Linux Foundation / Agentic AI Foundation standard) — read natively by Codex/Antigravity and by Claude Code via the `CLAUDE.md = @AGENTS.md` import. Push durable routing/constraints here, not into CC-only surfaces.
+- **AGENTS.md is the universal layer** (Linux Foundation / Agentic AI Foundation standard) — read natively by Codex/Antigravity and by Claude Code via the `.claude/CLAUDE.md` import of `@../AGENTS.md`. Push durable routing/constraints here, not into CC-only surfaces.
 - **What stays CC-specific:** the in-agent live guards (`.claude/hooks/` + `settings.json`). The git-hook/CI half of the harness (lefthook + gitleaks + CI) is already tool-agnostic. Cross-tool support is strictly additive — it must never regress the Claude Code experience. Full analysis + per-tool adapter roadmap: `FUTURE.md` §6.
 
 ## Working on this repo
