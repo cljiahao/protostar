@@ -296,13 +296,13 @@ RC=$?
 check 0 "$RC" "no claude and all else ok: exit 0"
 check 1 "$(count_lines '^preflight: 16 of 17 checks ok, 1 SKIPPED (not a full pass)$')" "the last line counts the skip"
 
-echo "case 8g: every SKILL.md needs a closed frontmatter block with a description"
+echo "case 8g: every SKILL.md needs a closed frontmatter block; utilities have exactly three keys"
 util='---\ndescription: u\ndisable-model-invocation: true\nuser-invocable: false\n---\nbody\n'
-skill_case() { # skill_case <name> <want rc> <finding> <SKILL.md printf format>
+skill_case() { # skill_case <name> <want rc> <finding> <SKILL.md printf format> [skill dir, default the utility review]
   d=$(mk_real "$1")
-  mkdir -p "$d/skills/util"
+  mkdir -p "$d/skills/${5:-review}"
   # shellcheck disable=SC2059 # the argument is the format
-  printf -- "$4" > "$d/skills/util/SKILL.md"
+  printf -- "$4" > "$d/skills/${5:-review}/SKILL.md"
   run_in "$d"
   check "$2" "$RC" "$1: exit $2"
   if [[ -n "$3" ]]; then
@@ -311,12 +311,68 @@ skill_case() { # skill_case <name> <want rc> <finding> <SKILL.md printf format>
     check 1 "$(count_lines "$3")" "$1: the finding is named"
   fi
 }
-skill_case fm-utility 0 "" "$util"
-skill_case fm-none 1 "util/SKILL.md — no frontmatter" 'body\n'
-skill_case fm-unclosed 1 "util/SKILL.md — no frontmatter" '---\ndescription: u\nbody\n'
-skill_case fm-no-description 1 "util/SKILL.md — missing 'description:'" '---\ndisable-model-invocation: true\nuser-invocable: false\n---\ndescription: in the body\n'
+for u in test review cleanup; do skill_case "fm-utility-$u" 0 "" "$util" "$u"; done
+skill_case fm-none 1 "review/SKILL.md — no frontmatter" 'body\n'
+skill_case fm-unclosed 1 "review/SKILL.md — no frontmatter" '---\ndescription: u\nbody\n'
+skill_case fm-no-description 1 "review/SKILL.md — missing 'description:'" '---\ndisable-model-invocation: true\nuser-invocable: false\n---\ndescription: in the body\n'
 skill_case fm-utility-visible-to-model 1 "utility missing 'disable-model-invocation: true'" '---\ndescription: u\nuser-invocable: false\n---\n'
-skill_case fm-registered-no-name 1 "util/SKILL.md — missing 'name:'" '---\ndescription: u\n---\nname: in the body\n'
+skill_case fm-utility-model-true-is-false 1 "utility missing 'disable-model-invocation: true'" '---\ndescription: u\ndisable-model-invocation: false\nuser-invocable: false\n---\n'
+skill_case fm-utility-in-menu 1 "utility missing 'user-invocable: false'" '---\nname: review\ndescription: u\ndisable-model-invocation: true\n---\n'
+skill_case fm-utility-named 1 "review/SKILL.md — utility line not allowed: name: review" '---\nname: review\ndescription: u\ndisable-model-invocation: true\nuser-invocable: false\n---\n'
+skill_case fm-utility-extra-key 1 "utility line not allowed: paths: x" '---\ndescription: u\npaths: x\ndisable-model-invocation: true\nuser-invocable: false\n---\n'
+skill_case fm-utility-repeated-key 1 "utility repeats a key" '---\ndescription: u\ndescription: v\ndisable-model-invocation: true\nuser-invocable: false\n---\n'
+skill_case fm-registered-no-name 1 "demo/SKILL.md — missing 'name:'" '---\ndescription: u\n---\nname: in the body\n' demo
+skill_case fm-body-says-not-invocable 1 "demo/SKILL.md — missing 'name:'" '---\ndescription: u\n---\nuser-invocable: false\n' demo
+skill_case fm-unlisted-utility 1 "other/SKILL.md — missing 'name:'" "$util" other
+skill_case fm-nested-utility-name 1 "review/SKILL.md — missing 'name:'" "$util" demo/review
+n=0
+for empty in '' ' ' '""' "''" '"  "' 'null' 'Null' 'NULL' 'nUlL' '~' '"" # c' "'' # c" 'null # c' '~ # c' '# c' '>' '|-'; do
+  n=$((n + 1))
+  esc=${empty//\'/\\047}
+  skill_case "fm-utility-empty-$n" 1 "review/SKILL.md — missing 'description:'" "---\ndescription: $esc\ndisable-model-invocation: true\nuser-invocable: false\n---\n"
+  skill_case "fm-registered-empty-$n" 1 "demo/SKILL.md — missing 'description:'" "---\nname: demo\ndescription: $esc\n---\n" demo
+done
+for full in '"null"' 'nullable values' 'a # c' '"# c"'; do
+  n=$((n + 1))
+  skill_case "fm-full-$n" 0 "" "---\nname: demo\ndescription: $full\n---\n" demo
+done
+
+echo "case 8i: the real SKILL.md files pass"
+d=$(mk_real c8i)
+rm -rf "$d/skills/demo"
+for f in "$REPO_ROOT"/skills/*/SKILL.md; do
+  s=$(basename "$(dirname "$f")")
+  mkdir -p "$d/skills/$s" && cp "$f" "$d/skills/$s/SKILL.md"
+done
+OUT=$(cd "$d" && bash scripts/validate-manifest.sh .claude-plugin 2>&1)
+check 0 "$?" "exit 0"
+check 1 "$(count_lines '4 registered skill(s) — all frontmatter valid (3 agent utilities)')" "four registered, three utilities"
+
+echo "case 8j: the workflow steps read user-invocable from the frontmatter block only"
+# step_script <workflow file> <step name>: the step's `run: |` block, as the runner would get it.
+step_script() {
+  awk -v want="- name: $2" '
+    { t = $0; sub(/^ +/, "", t) }
+    t == want { found = 1; next }
+    found && !inrun && t == "run: |" { match($0, /^ */); ind = RLENGTH; inrun = 1; next }
+    inrun { match($0, /^ */); if ($0 != "" && RLENGTH <= ind) exit; print substr($0, ind + 3) }
+  ' "$REPO_ROOT/.github/workflows/$1"
+}
+step_case() { # step_case <label> <workflow> <step> <want rc> <SKILL.md printf format>
+  d="$T/step-$1"
+  mkdir -p "$d/skills/demo"
+  # shellcheck disable=SC2059 # the argument is the format
+  printf -- "$5" > "$d/skills/demo/SKILL.md"
+  step_script "$2" "$3" > "$d/step.sh"
+  check 1 "$([[ -s "$d/step.sh" ]] && echo 1)" "$1: the step is found"
+  OUT=$(cd "$d" && OUT_DIR="$d/skills" bash -e step.sh 2>&1)
+  check "$4" "$?" "$1: exit $4"
+}
+for w in "validate|validate-skills.yml|Validate SKILL.md frontmatter" "dist|dist-build.yml|Sanity-check generated SKILL.md name/folder match"; do
+  IFS='|' read -r label file step <<< "$w"
+  step_case "$label-body-text" "$file" "$step" 1 '---\ndescription: u\n---\nuser-invocable: false\n'
+  step_case "$label-utility" "$file" "$step" 0 "$util"
+done
 
 echo "case 8h: no CLAUDE.md at the plugin root; .claude/CLAUDE.md is fine"
 d=$(mk_real c8h)
@@ -330,6 +386,14 @@ for kind in file dangling-link; do
   check 1 "$RC" "root CLAUDE.md ($kind): exit 1"
   OUT=$(cd "$d" && bash scripts/validate-manifest.sh .claude-plugin 2>&1)
   check 1 "$(count_lines 'CLAUDE.md at the plugin root — move it')" "root CLAUDE.md ($kind): the finding is named"
+done
+for kind in file dangling-link; do
+  d=$(mk_real "c8h-local-$kind")
+  if [[ "$kind" == file ]]; then echo x > "$d/CLAUDE.local.md"; else ln -s nowhere "$d/CLAUDE.local.md"; fi
+  run_in "$d"
+  check 1 "$RC" "root CLAUDE.local.md ($kind): exit 1"
+  OUT=$(cd "$d" && bash scripts/validate-manifest.sh .claude-plugin 2>&1)
+  check 1 "$(count_lines 'CLAUDE.local.md at the plugin root — move it')" "root CLAUDE.local.md ($kind): the finding is named"
 done
 
 echo "case 7: the literal list in the real script"

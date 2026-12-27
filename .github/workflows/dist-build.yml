@@ -48,7 +48,7 @@ jobs:
               failed=1
               continue
             fi
-            if grep -q '^user-invocable: false$' "$skill_file"; then
+            if awk 'NR>1 && /^---$/{exit} NR>1' "$skill_file" | grep -q '^user-invocable: false$'; then
               echo "SKIP: $skill_file (agent utility)"
               continue
             fi
