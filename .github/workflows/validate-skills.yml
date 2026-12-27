@@ -709,7 +709,7 @@ jobs:
 
             file_ok=1
             # an agent utility (user-invocable: false) is read with cat and has no name
-            if [ -z "$name" ] && ! grep -q '^user-invocable: false$' "$skill_file"; then
+            if [ -z "$name" ] && ! grep -q '^user-invocable: false$' < <(awk 'NR>1 && /^---$/{exit} NR>1' "$skill_file"); then
               echo "FAIL: $skill_file — missing 'name' in frontmatter"
               failed=1
               file_ok=0

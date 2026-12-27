@@ -7,6 +7,11 @@
 # Checks that plugin.json and marketplace.json are structurally correct so
 # the plugin can be installed and updated without silent failures.
 #
+# The SKILL.md and root CLAUDE.md checks guard against a contributor's mistake, not a hostile author.
+# They do not catch a description that is inaccurate, or new rules of later Claude Code versions.
+# An empty description is: nothing, a comment, a quoted blank, null, ~,
+# a block scalar (| or >) or text that starts on the line after `description:`.
+#
 # Exit 0 = all checks pass. Exit 1 = one or more failures.
 
 set -euo pipefail
@@ -211,24 +216,60 @@ check_name_consistency() {
 
 check_no_root_claude_md() {
   # `claude plugin validate --strict` warns about a CLAUDE.md at the plugin root: a plugin does not ship it
-  # as context. This repo's own instructions live in .claude/CLAUDE.md.
+  # as context. This repo's own instructions live in .claude/CLAUDE.md. CLAUDE.local.md is refused too.
   header "No CLAUDE.md at the plugin root"
-  local root
+  local root name found=0
   root="$(_repo_root)"
-  if [[ -e "$root/CLAUDE.md" || -L "$root/CLAUDE.md" ]]; then
-    fail "CLAUDE.md at the plugin root — move it to .claude/CLAUDE.md"
-  else
-    pass "no root CLAUDE.md"
-  fi
+  for name in CLAUDE.md CLAUDE.local.md; do
+    if [[ -e "$root/$name" || -L "$root/$name" ]]; then
+      fail "$name at the plugin root — move it to .claude/$name"
+      found=1
+    fi
+  done
+  [[ $found -eq 1 ]] || pass "no root CLAUDE.md or CLAUDE.local.md"
 }
 
 # ── SKILL.md frontmatter ───────────────────────────────────────────────────────
 
+# The agent utilities (read with `cat`): skills/<name>/SKILL.md. Every other SKILL.md is a registered skill.
+UTILITY_SKILLS=(test review cleanup)
+
+# _empty_description <text after "description:">
+_empty_description() {
+  local v
+  v=$(sed -E 's/(^|[[:space:]])#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//' <<< "$1")
+  case "$v" in
+    '' | '~' | [Nn][Uu][Ll][Ll]) return 0 ;;
+  esac
+  grep -qE "^(\"[[:space:]]*\"|'[[:space:]]*'|[|>][0-9+-]*)\$" <<< "$v"
+}
+
+# _check_utility <slug> <frontmatter> — exactly these three keys, once each, and no other line.
+_check_utility() {
+  local slug=$1 line desc="" n_desc=0 n_model=0 n_menu=0 ok=0
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^description:([[:space:]].*)?$ ]]; then
+      desc=${line#description:}; n_desc=$((n_desc + 1))
+    elif [[ "$line" =~ ^disable-model-invocation:[[:space:]]+true[[:space:]]*$ ]]; then
+      n_model=$((n_model + 1))
+    elif [[ "$line" =~ ^user-invocable:[[:space:]]+false[[:space:]]*$ ]]; then
+      n_menu=$((n_menu + 1))
+    else
+      fail "$slug — utility line not allowed: $line"; ok=1
+    fi
+  done <<< "$2"
+  if _empty_description "$desc"; then fail "$slug — missing 'description:' in frontmatter"; ok=1; fi
+  [[ $n_model -gt 0 ]] || { fail "$slug — utility missing 'disable-model-invocation: true'"; ok=1; }
+  [[ $n_menu -gt 0 ]] || { fail "$slug — utility missing 'user-invocable: false'"; ok=1; }
+  [[ $n_desc -le 1 && $n_model -le 1 && $n_menu -le 1 ]] || { fail "$slug — utility repeats a key"; ok=1; }
+  return "$ok"
+}
+
 check_skill_frontmatter() {
   # Missing or oversized frontmatter fields cause the skill loader to reject the skill silently.
   # Every SKILL.md starts with a closed frontmatter block that has a description: `claude plugin validate`
-  # warns about one without. `user-invocable: false` marks an agent utility (read with `cat`): it needs
-  # `disable-model-invocation: true` as well, so it stays hidden, and no `name:`.
+  # warns about one without. A utility has `description`, `disable-model-invocation: true` and
+  # `user-invocable: false`, which keep it hidden, and nothing else, so no `name:`.
   header "SKILL.md frontmatter (name + description ≤ 150 chars)"
   local pf="$PLUGIN_DIR/plugin.json"
   [[ -f "$pf" ]] || return
@@ -237,28 +278,33 @@ check_skill_frontmatter() {
   skills_abs="$(cd "$(dirname "$PLUGIN_DIR")" && pwd)/${skills_rel#./}"
   [[ -d "$skills_abs" ]] || return
 
-  local registered=0 unregistered=0 bad=0
+  local registered=0 utilities=0 bad=0
   while IFS= read -r sf; do
-    local slug
+    local slug rel u is_utility=0
     slug="$(basename "$(dirname "$sf")")/SKILL.md"
+    rel="${sf#"${skills_abs%/}"/}"
+    for u in "${UTILITY_SKILLS[@]}"; do
+      [[ "$rel" == "$u/SKILL.md" ]] && is_utility=1
+    done
     local fm
     if ! fm=$(awk 'NR==1{if($0!="---")exit 1; next} /^---$/{closed=1; exit} {print} END{if(!closed)exit 1}' "$sf"); then
       fail "$slug — no frontmatter: line 1 must be '---' and the block must be closed"
       bad=$((bad + 1))
       continue
     fi
-    if grep -qE '^user-invocable:[[:space:]]*false[[:space:]]*$' <<< "$fm"; then
-      unregistered=$((unregistered + 1))
-      grep -qE '^description:[[:space:]]*[^[:space:]]' <<< "$fm" || { fail "$slug — missing 'description:' in frontmatter"; bad=$((bad + 1)); }
-      grep -qE '^disable-model-invocation:[[:space:]]*true[[:space:]]*$' <<< "$fm" || { fail "$slug — utility missing 'disable-model-invocation: true'"; bad=$((bad + 1)); }
+    if [[ $is_utility -eq 1 ]]; then
+      utilities=$((utilities + 1))
+      _check_utility "$slug" "$fm" || bad=$((bad + 1))
       continue
     fi
     registered=$((registered + 1))
-    grep -q '^name:'        <<< "$fm" || { fail "$slug — missing 'name:' in frontmatter"; bad=$((bad + 1)); }
-    grep -q '^description:' <<< "$fm" || { fail "$slug — missing 'description:' in frontmatter"; bad=$((bad + 1)); }
+    grep -q '^name:' <<< "$fm" || { fail "$slug — missing 'name:' in frontmatter"; bad=$((bad + 1)); }
     local desc
-    desc=$(awk '/^description:/{sub(/^description:[[:space:]]*/,""); print; exit}' "$sf")
-    if [[ ${#desc} -gt 150 ]]; then
+    desc=$(awk '/^description:/{sub(/^description:[[:space:]]*/,""); print; exit}' <<< "$fm")
+    if _empty_description "$desc"; then
+      fail "$slug — missing 'description:' in frontmatter"
+      bad=$((bad + 1))
+    elif [[ ${#desc} -gt 150 ]]; then
       fail "$slug — description too long (${#desc} chars, max 150)"
       bad=$((bad + 1))
     fi
@@ -271,10 +317,10 @@ check_skill_frontmatter() {
     printf '%s\n' "$p"
   done | sort)
 
-  if [[ $((registered + unregistered)) -eq 0 ]]; then
+  if [[ $((registered + utilities)) -eq 0 ]]; then
     fail "No SKILL.md files found under $skills_rel — is the skills path correct?"
   elif [[ $bad -eq 0 ]]; then
-    pass "$registered registered skill(s) — all frontmatter valid ($unregistered agent utilities)"
+    pass "$registered registered skill(s) — all frontmatter valid ($utilities agent utilities)"
   fi
 }
 

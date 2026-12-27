@@ -1,0 +1,1 @@
+- The plugin checks close four gaps: CI fails a utility skill with any frontmatter line beyond its three keys, an empty description written as `""`, `''`, `null` or `~`, a root `CLAUDE.local.md`, and reads `user-invocable: false` from the frontmatter only.
