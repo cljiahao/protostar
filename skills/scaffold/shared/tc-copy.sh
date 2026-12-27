@@ -232,14 +232,52 @@ if [ "$PART" = manifest ]; then
   esac
   for s in $skills; do [ -f "$TGT/.claude/skills/$s/SKILL.md" ] || stop "$TGT/.claude/skills/$s/SKILL.md is missing: the stack's verify-skill step comes before Step E"; done
   case "${TC_ADO_WIKI:-false}" in true | false) ;; *) stop "TC_ADO_WIKI takes true or false (got '${TC_ADO_WIKI}')" ;; esac
-  # Recovery of a project that already had a manifest (moved to .bak): this run only re-hashes the files on disk, so it cannot prove the project is at the current plugin version. Keep the version the old manifest recorded (0.0.0 when unreadable) and mark the record partial; the next harness-refresh.sh run that brings every file to the templates stamps the current version and clears the mark.
+  # Recovery of a project that already had a manifest (moved to .bak): this run only re-hashes the files on disk, so it cannot prove the project is at the current plugin version. A .bak that exists is read in full or the run stops here, before any write. Keep the version the old manifest recorded (0.0.0 when it holds no version key) and its partial mark; a different version is marked partial too. The next harness-refresh.sh run that brings every file to the templates stamps the current version and clears the mark.
   partial=""
   oldver=""
   bak="$TGT/$mf.bak"
-  if [ -f "$bak" ] && [ ! -L "$bak" ]; then
-    # Either name, the older templatecentral_version included; two different values are unreadable.
-    oldver=$(tr -d '\r\n' < "$bak" | grep -oE '"(protostar|templatecentral)_version"[[:space:]]*:[[:space:]]*"[0-9][0-9.]*"' | sed 's/.*"\([0-9.]*\)"$/\1/' | sort -u)
-    case "$oldver" in '' | *"$NL"*) oldver=0.0.0 ;; esac
+  if [ -e "$bak" ] || [ -L "$bak" ]; then
+    if [ -L "$bak" ]; then stop "$bak is a symlink"; fi
+    [ -f "$bak" ] || stop "$bak is not a regular file"
+    [ -r "$bak" ] || stop "$bak cannot be read"
+    # Prints the recorded version, then "partial" when the old record is marked so; on a fault prints the reason and fails. Only keys of the outermost object count.
+    old=$(LC_ALL=C awk '
+      function bad(m) { print m; failed = 1; exit 1 }
+      { s = s $0 "\n" }
+      END {
+        if (failed) exit 1
+        len = length(s)
+        for (i = 1; i <= len; i++) {
+          c = substr(s, i, 1)
+          if (c == "\"") {
+            w = c
+            for (i++; i <= len && (c = substr(s, i, 1)) != "\""; i++) { if (c == "\\") { w = w c; c = substr(s, ++i, 1) }; w = w c }
+            if (i > len) bad("it is cut off inside a string")
+            t[++n] = w; word = 0
+          } else if (index("{}[]:,", c)) { t[++n] = c; word = 0 }
+          else if (c ~ /[ \t\r\n]/) word = 0
+          else if (word) t[n] = t[n] c
+          else { t[++n] = c; word = 1 }
+        }
+        for (i = 1; i <= n; i++) {
+          if (t[i] == "{" || t[i] == "[") { depth++; continue }
+          if (t[i] == "}" || t[i] == "]") { depth--; continue }
+          if (t[i + 1] != ":") continue
+          if (t[i] == "\"refresh" && depth == 1 && t[i + 2] == "\"partial") mark = "partial"
+          if (t[i] != "\"protostar_version" && t[i] != "\"templatecentral_version") continue
+          key = substr(t[i], 2)
+          if (depth != 1) bad("it holds " key " inside another object; only a top-level key counts")
+          val = substr(t[i + 2], 2)
+          if (substr(t[i + 2], 1, 1) != "\"" || val !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) bad(key " is not x.y.z")
+          if (ver != "" && ver != val) bad(first == key ? "two values of " key " differ" : first " and " key " differ")
+          ver = val; first = key
+        }
+        if (depth != 0) bad("it is cut off: its brackets do not close")
+        print (ver == "" ? "0.0.0" : ver)
+        print mark
+      }' "$bak") || stop "$bak: ${old:-it cannot be read}"
+    oldver=${old%%"$NL"*}
+    case "$old" in *"$NL"partial) partial=1 ;; esac
     if [ "$oldver" != "$ver" ]; then ver=$oldver; partial=1; fi
   fi
   pristine=${SH%/scaffold/shared}/migrate/general/pristine-hashes.txt
