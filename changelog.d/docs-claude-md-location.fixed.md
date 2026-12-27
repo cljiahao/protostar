@@ -1,0 +1,1 @@
+- `AGENTS.md` and `CONTRIBUTING.md` now describe this repository's `.claude/CLAUDE.md` and the frontmatter of the agent utility skills.

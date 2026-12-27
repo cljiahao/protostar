@@ -16,7 +16,7 @@ Check [Issues](https://github.com/cljiahao/protostar/issues) for open tasks. Goo
 
 Registered skills live at `skills/<category>/SKILL.md` (e.g., `skills/scaffold/SKILL.md`, `skills/add/SKILL.md`). Reference files live under the category (e.g., `skills/add/auth/fastapi.md`). Read `skills/CONVENTIONS.md` for the full nesting rules, description limits, and ref-header format before creating any file.
 
-Required YAML frontmatter in every `SKILL.md`:
+Required YAML frontmatter in a registered `SKILL.md`:
 
 ```markdown
 ---
@@ -25,11 +25,11 @@ description: Use when... (one sentence, ≤150 chars)
 ---
 ```
 
-Both `name` and `description` are required — CI will reject a skill missing either field.
+A registered skill needs `name` and `description`. An agent utility (`test`, `review`, `cleanup`) has `description`, `disable-model-invocation: true` and `user-invocable: false`, and no `name`. CI rejects a `SKILL.md` with no frontmatter.
 
 ### Registering a skill
 
-Skills are auto-discovered. `plugin.json` already points to `"skills": "./skills/"`, so any directory under `skills/` whose `SKILL.md` carries `name:` frontmatter is registered automatically — no `plugin.json` edits needed. A `SKILL.md` that has a `<!-- ref: -->` header instead of `name:` frontmatter is an **agent utility** (e.g. `test`, `review`, `cleanup`): it is catted on demand, not registered. See `skills/CONVENTIONS.md`.
+Skills are auto-discovered. `plugin.json` already points to `"skills": "./skills/"`, so any directory under `skills/` whose `SKILL.md` carries `name:` frontmatter is registered automatically — no `plugin.json` edits needed. A `SKILL.md` that has `user-invocable: false` frontmatter and no `name:` is an **agent utility** (e.g. `test`, `review`, `cleanup`): it is catted on demand, not registered. See `skills/CONVENTIONS.md`.
 
 ### Adding a new stack
 
@@ -49,7 +49,7 @@ Each gate gets a time limit (`RUN_GATES_TIMEOUT` seconds, default 3600); a gate 
 
 ## Pull Request Checklist
 
-- [ ] `SKILL.md` has valid `name` and `description` frontmatter
+- [ ] `SKILL.md` has valid frontmatter: `name` and `description` for a registered skill; `description`, `disable-model-invocation: true` and `user-invocable: false`, and no `name`, for an agent utility
 - [ ] Version floors and their reasons live in `.claude/rules/*.md`; skill prose points there, and only install lines in a fence or inline code carry a floor (`skills/CONVENTIONS.md` §1)
 - [ ] A fence that creates a new file with fixed content lives as a file in the leaf's template tree, copied with `TC_PART=leaf`, with a row in `tests/golden/fences/moved.d/<slice>.tsv`; `python3 scripts/check-fences.py --root .` passes
 - [ ] `bash scripts/lint-skills.sh skills/` passes locally
