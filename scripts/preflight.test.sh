@@ -56,6 +56,8 @@ STUB
   stub_sc "$d/bin/shellcheck" "version: $PIN"
   chmod +x "$d/bin/shellcheck"
   stub_al "$d/bin/actionlint" "$AL_PIN"
+  printf '#!/usr/bin/env bash\necho claude >> ran.log\necho "$*" >> claude.args\nexit 0\n' > "$d/bin/claude"
+  chmod +x "$d/bin/claude"
   # files the new shellcheck steps expect (the stub shellcheck accepts anything)
   for s in skills/scaffold/shared/tc-copy.sh skills/migrate/general/quality-baseline.sh skills/migrate/general/harness-live.sh skills/migrate/general/harness-refresh.sh skills/migrate/general/harness-merge.sh skills/review/review/review-scope.sh skills/cleanup/remove-example/remove-example.sh; do
     mkdir -p "$d/$(dirname "$s")"
@@ -86,7 +88,7 @@ echo "case 1: all stubs pass"
 d=$(mk_scratch c1)
 run_in "$d"
 check 0 "$RC" "exit 0"
-check 16 "$(count_lines '^ok ')" "sixteen ok lines"
+check 17 "$(count_lines '^ok ')" "seventeen ok lines"
 check 0 "$(count_lines '^FAIL')" "no FAIL line"
 
 echo "case 2: one failing stub, later checks still run"
@@ -100,7 +102,7 @@ STUB
 run_in "$d"
 check 1 "$RC" "exit 1"
 check 1 "$(count_lines '^FAIL.*check-fences.test.sh')" "FAIL line for the stub"
-check 15 "$(count_lines '^ok ')" "other fifteen are ok"
+check 16 "$(count_lines '^ok ')" "other sixteen are ok"
 check yes "$(grep -q '^check-golden.sh$' "$d/ran.log" && echo yes || echo no)" "the last check still ran"
 check 15 "$(count_lines '^       | line')" "failed output cut to the last 15 lines"
 check 0 "$(count_lines '| line 1$')" "oldest lines dropped"
@@ -111,7 +113,7 @@ rm "$d/scripts/check-golden.sh"
 run_in "$d"
 check 1 "$RC" "exit 1"
 check 1 "$(count_lines '^FAIL.*check-golden.sh')" "FAIL line for the missing script"
-check 15 "$(count_lines '^ok ')" "the other fifteen ran"
+check 16 "$(count_lines '^ok ')" "the other sixteen ran"
 
 echo "case 3b: a missing program is a FAIL"
 d=$(mk_scratch c3b)
@@ -124,6 +126,7 @@ RC=$?
 check 1 "$RC" "exit 1"
 check 5 "$(count_lines '^FAIL.*shellcheck')" "FAIL line for the version check, each of the three shellcheck checks and the actionlint check when shellcheck is not installed"
 check 11 "$(count_lines '^ok ')" "the other eleven ran"
+check 1 "$(count_lines '^SKIP .*claude plugin validate . --strict (claude is not installed')" "claude not installed: a SKIP line says so"
 
 echo "case 4: unknown argument is exit 2"
 d=$(mk_scratch c4)
@@ -140,7 +143,7 @@ OUT=$(cd "$d" && PATH="$d/bin:$PATH" SKIP_PREFLIGHT=1 PREFLIGHT_SKIP=1 SKIP=chec
 RC=$?
 check 1 "$RC" "exit 1 with skip variables set"
 check 1 "$(count_lines '^FAIL.*check-golden.sh')" "the failing check still fails"
-check 15 "$(count_lines '^ok ')" "all other checks still ran"
+check 16 "$(count_lines '^ok ')" "all other checks still ran"
 
 echo "case 6: --body with a gate-path diff"
 d=$(mk_scratch c6)
@@ -161,7 +164,7 @@ run_in "$d" --body "$bad" --changed main
 check 1 "$RC" "missing Probe list: exit 1"
 check 1 "$(count_lines '^FAIL.*PR body')" "FAIL line for the body"
 check 1 "$(count_lines 'Probe list')" "the output names the missing heading"
-check 16 "$(count_lines '^ok ')" "the sixteen checks still ran"
+check 17 "$(count_lines '^ok ')" "the seventeen checks still ran"
 check 1 "$(count_lines '^  gate-one')" "--changed printed the affected gates"
 check 1 "$(count_lines '^Affected gates (run those that finish in under 5 minutes; CI runs all)$')" "affected gates title"
 run_in "$d" --body "$T/nope.md"
@@ -175,7 +178,7 @@ check 1 "$RC" "a stub 0.9.0 shellcheck: exit 1"
 check 2 "$(count_lines '^FAIL.*install-shellcheck.sh --check')" "FAIL line for the version check and for the actionlint check that repeats it"
 check 2 "$(count_lines "local shellcheck is 0.9.0 but the repo pins $PIN")" "the message names both versions"
 check 2 "$(count_lines 'install-shellcheck.sh --install')" "the message says how to install the pinned version"
-check 14 "$(count_lines '^ok ')" "the other fourteen checks still ran"
+check 15 "$(count_lines '^ok ')" "the other fifteen checks still ran"
 stub_sc "$d/bin/shellcheck" "garbage"
 run_in "$d"
 check 1 "$RC" "a shellcheck that prints no version: exit 1"
@@ -196,6 +199,7 @@ check 1 "$(count_lines '^FAIL.*install-actionlint.sh --check')" "FAIL line for t
 check 1 "$(count_lines 'actionlint is not installed; the repo pins')" "the message says actionlint is not installed"
 check 1 "$(count_lines 'install-actionlint.sh --install')" "the message says how to install the pinned version"
 check 15 "$(count_lines '^ok ')" "the other fifteen ran"
+check 1 "$(count_lines '^SKIP ')" "and the claude check skipped"
 d=$(mk_scratch c6d)
 stub_al "$d/bin/actionlint" "1.7.11"
 run_in "$d"
@@ -248,7 +252,7 @@ echo "case 8: a clean tree passes the real version and manifest checks"
 d=$(mk_real c8)
 run_in "$d"
 check 0 "$RC" "exit 0"
-check 16 "$(count_lines '^ok ')" "sixteen ok lines"
+check 17 "$(count_lines '^ok ')" "seventeen ok lines"
 
 echo "case 8b: a version in prose newer than its pin"
 d=$(mk_real c8b)
@@ -257,7 +261,7 @@ run_in "$d"
 check 1 "$RC" "exit 1"
 check 1 "$(count_lines '^FAIL.*check-versions.sh$')" "FAIL line names the version check"
 check 1 "$(count_lines 'prose says Next.js 99')" "the finding is shown"
-check 15 "$(count_lines '^ok ')" "the other fifteen ran"
+check 16 "$(count_lines '^ok ')" "the other sixteen ran"
 
 echo "case 8c: a doc-sync fault that fails only under strict mode"
 d=$(mk_real c8c)
@@ -266,7 +270,53 @@ OUT=$(cd "$d" && PATH="$d/bin:$PATH" STRICT_DOC_SYNC=0 bash scripts/preflight.sh
 RC=$?
 check 1 "$RC" "exit 1, even with STRICT_DOC_SYNC=0 in the environment"
 check 1 "$(count_lines '^FAIL.*validate-manifest.sh')" "FAIL line names the manifest check"
-check 15 "$(count_lines '^ok ')" "the other fifteen ran"
+check 16 "$(count_lines '^ok ')" "the other sixteen ran"
+
+echo "case 8d: the strict plugin validation refuses any non-zero exit"
+d=$(mk_scratch c8d)
+for rc in 1 2 137; do
+  printf '#!/usr/bin/env bash\necho STUB-WARNING\nexit %s\n' "$rc" > "$d/bin/claude"
+  run_in "$d"
+  check 1 "$RC" "claude exits $rc: preflight exits 1"
+  check 1 "$(count_lines '^FAIL.*claude plugin validate . --strict$')" "claude exits $rc: FAIL line names the command"
+done
+check 1 "$(count_lines 'STUB-WARNING')" "the output is shown"
+d=$(mk_scratch c8e)
+run_in "$d"
+check "plugin validate . --strict" "$(cat "$d/claude.args")" "claude gets exactly: plugin validate . --strict"
+d=$(mk_scratch c8f)
+rm "$d/bin/claude" && mkdir -p "$d/tools"
+for t in bash git sed tail env python3 grep awk cat dirname mktemp rm tr find xargs uname; do
+  ln -s "$(command -v "$t")" "$d/tools/$t"
+done
+ln -s "$d/bin/shellcheck" "$d/tools/shellcheck"
+ln -s "$d/bin/actionlint" "$d/tools/actionlint"
+OUT=$(cd "$d" && PATH="$d/tools" "$d/tools/bash" scripts/preflight.sh 2>&1)
+RC=$?
+check 0 "$RC" "no claude and all else ok: exit 0"
+check 1 "$(count_lines '^preflight: 16 of 17 checks ok, 1 SKIPPED (not a full pass)$')" "the last line counts the skip"
+
+echo "case 8g: every SKILL.md needs a closed frontmatter block with a description"
+util='---\ndescription: u\ndisable-model-invocation: true\nuser-invocable: false\n---\nbody\n'
+skill_case() { # skill_case <name> <want rc> <finding> <SKILL.md printf format>
+  d=$(mk_real "$1")
+  mkdir -p "$d/skills/util"
+  # shellcheck disable=SC2059 # the argument is the format
+  printf -- "$4" > "$d/skills/util/SKILL.md"
+  run_in "$d"
+  check "$2" "$RC" "$1: exit $2"
+  if [[ -n "$3" ]]; then
+    # preflight shows only the last 15 lines of a failure, so the finding is read from the check itself
+    OUT=$(cd "$d" && bash scripts/validate-manifest.sh .claude-plugin 2>&1)
+    check 1 "$(count_lines "$3")" "$1: the finding is named"
+  fi
+}
+skill_case fm-utility 0 "" "$util"
+skill_case fm-none 1 "util/SKILL.md — no frontmatter" 'body\n'
+skill_case fm-unclosed 1 "util/SKILL.md — no frontmatter" '---\ndescription: u\nbody\n'
+skill_case fm-no-description 1 "util/SKILL.md — missing 'description:'" '---\ndisable-model-invocation: true\nuser-invocable: false\n---\ndescription: in the body\n'
+skill_case fm-utility-visible-to-model 1 "utility missing 'disable-model-invocation: true'" '---\ndescription: u\nuser-invocable: false\n---\n'
+skill_case fm-registered-no-name 1 "util/SKILL.md — missing 'name:'" '---\ndescription: u\n---\nname: in the body\n'
 
 echo "case 7: the literal list in the real script"
 want=$(cat <<'WANT'
@@ -286,10 +336,11 @@ bash scripts/check-tests-wired.sh
 bash scripts/check-template-comments.sh
 bash scripts/check-golden.sh
 bash scripts/changelog-check.sh origin/main || { echo "CI job changelog-fragment.yml: Require a changelog fragment"; exit 1; }
+claude plugin validate . --strict
 WANT
 )
-got=$(sed -n "s/^run_check [^ ]* '\(.*\)'\$/\1/p" "$PREFLIGHT")
-check "$want" "$got" "sixteen commands, in order"
+got=$(sed -nE "s/^run_(check|optional) [^ ]* '(.*)'\$/\2/p" "$PREFLIGHT")
+check "$want" "$got" "seventeen commands, in order"
 
 echo
 echo "preflight.test.sh: $PASS passed, $FAIL failed"

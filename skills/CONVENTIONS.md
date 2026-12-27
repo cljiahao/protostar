@@ -9,7 +9,7 @@ All other tasks and skill authors must follow these conventions exactly.
 
 ### Registered Skills
 
-- **Definition:** Any skill directory under `skills/<name>/` whose `SKILL.md` appears in Claude's skill listing.
+- **Definition:** Any skill directory under `skills/<name>/` whose `SKILL.md` has `name:` frontmatter. An agent utility has `user-invocable: false` instead (§3).
 - **Sole job:** Detect the project context (stack, variant, etc.) and `cat` the appropriate reference file. Nothing else.
 - **No inline implementation:** A registered skill's `SKILL.md` must not contain implementation steps, code samples, file lists, or instructional prose. Those belong in reference files.
 - **Structure:** Every registered skill lives at `skills/<name>/SKILL.md`.
@@ -70,7 +70,7 @@ Use when a stack has **> 2 variants** (several ORMs or drivers). `add/SKILL.md` 
 
 A registered `SKILL.md` has `name` and `description` frontmatter, a description of at most 150 characters and a body of at most 30 lines. Optional fields: `when_to_use`, `disable-model-invocation`, `allowed-tools` (scope tightly: `Bash(git add *)`, not `Bash`), `paths`, `argument-hint`; description plus `when_to_use` stay under 1,536 characters.
 
-The body holds only stack detection, a routing table or decision tree, `cat` commands to reference files and a one-line prerequisite. No implementation steps, file templates, numbered how-to lists or prose copied from another skill. A utility `SKILL.md` (test, review, cleanup) has no frontmatter and stays a router of at most 12 lines.
+The body holds only stack detection, a routing table or decision tree, `cat` commands to reference files and a one-line prerequisite. No implementation steps, file templates, numbered how-to lists or prose copied from another skill. A utility `SKILL.md` (test, review, cleanup) has `description`, `disable-model-invocation: true` and `user-invocable: false` frontmatter, no `name`, and at most 12 lines in all.
 
 Set `disable-model-invocation: true` on a destructive or scaffold-scope skill, so only an explicit user call runs it.
 
@@ -142,7 +142,7 @@ Only an exact-path row in `tests/golden/line-budget.txt` lets a file exceed its 
 
 - No reference file is also a registered skill.
 - No registered `SKILL.md` repeats prose from another one.
-- Registered skills = 4 (`add`, `migrate`, `scaffold`, `standards`); `test`, `review` and `cleanup` are utilities with ref headers, not `name:` frontmatter.
+- Registered skills = 4 (`add`, `migrate`, `scaffold`, `standards`); `test`, `review` and `cleanup` are utilities (`user-invocable: false`), not registered.
 - Every stack in a routing table has its reference file, and every `cat` target exists (`check_skilldir_refs_resolve`).
 
 ---

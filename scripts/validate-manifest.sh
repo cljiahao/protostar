@@ -213,8 +213,9 @@ check_name_consistency() {
 
 check_skill_frontmatter() {
   # Missing or oversized frontmatter fields cause the skill loader to reject the skill silently.
-  # SKILL.md files without YAML frontmatter (--- delimiters) are intentional internal utilities
-  # loaded via `cat` by other skills — they are not registered and are skipped here.
+  # Every SKILL.md starts with a closed frontmatter block that has a description: `claude plugin validate`
+  # warns about one without. `user-invocable: false` marks an agent utility (read with `cat`): it needs
+  # `disable-model-invocation: true` as well, so it stays hidden, and no `name:`.
   header "SKILL.md frontmatter (name + description ≤ 150 chars)"
   local pf="$PLUGIN_DIR/plugin.json"
   [[ -f "$pf" ]] || return
@@ -227,14 +228,21 @@ check_skill_frontmatter() {
   while IFS= read -r sf; do
     local slug
     slug="$(basename "$(dirname "$sf")")/SKILL.md"
-    # Skip files without YAML frontmatter — they are internal utilities, not registered skills
-    if ! grep -q '^---' <<< "$(head -1 "$sf")"; then
+    local fm
+    if ! fm=$(awk 'NR==1{if($0!="---")exit 1; next} /^---$/{closed=1; exit} {print} END{if(!closed)exit 1}' "$sf"); then
+      fail "$slug — no frontmatter: line 1 must be '---' and the block must be closed"
+      bad=$((bad + 1))
+      continue
+    fi
+    if grep -qE '^user-invocable:[[:space:]]*false[[:space:]]*$' <<< "$fm"; then
       unregistered=$((unregistered + 1))
+      grep -qE '^description:[[:space:]]*[^[:space:]]' <<< "$fm" || { fail "$slug — missing 'description:' in frontmatter"; bad=$((bad + 1)); }
+      grep -qE '^disable-model-invocation:[[:space:]]*true[[:space:]]*$' <<< "$fm" || { fail "$slug — utility missing 'disable-model-invocation: true'"; bad=$((bad + 1)); }
       continue
     fi
     registered=$((registered + 1))
-    grep -q '^name:'        "$sf" || { fail "$slug — missing 'name:' in frontmatter"; bad=$((bad + 1)); }
-    grep -q '^description:' "$sf" || { fail "$slug — missing 'description:' in frontmatter"; bad=$((bad + 1)); }
+    grep -q '^name:'        <<< "$fm" || { fail "$slug — missing 'name:' in frontmatter"; bad=$((bad + 1)); }
+    grep -q '^description:' <<< "$fm" || { fail "$slug — missing 'description:' in frontmatter"; bad=$((bad + 1)); }
     local desc
     desc=$(awk '/^description:/{sub(/^description:[[:space:]]*/,""); print; exit}' "$sf")
     if [[ ${#desc} -gt 150 ]]; then
@@ -253,7 +261,7 @@ check_skill_frontmatter() {
   if [[ $((registered + unregistered)) -eq 0 ]]; then
     fail "No SKILL.md files found under $skills_rel — is the skills path correct?"
   elif [[ $bad -eq 0 ]]; then
-    pass "$registered registered skill(s) — all frontmatter valid ($unregistered internal utilities skipped)"
+    pass "$registered registered skill(s) — all frontmatter valid ($unregistered agent utilities)"
   fi
 }
 

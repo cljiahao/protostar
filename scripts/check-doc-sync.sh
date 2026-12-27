@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # scripts/check-doc-sync.sh [ROOT] — narrative docs must agree with the skills on disk.
-#   1. README "<N-word> user-invocable skills" equals the skills whose SKILL.md has YAML frontmatter.
+#   1. README "<N-word> user-invocable skills" equals the skills whose SKILL.md has YAML frontmatter
+#      without `user-invocable: false` (that line marks an agent utility).
 #   2. Every protostar:<name> in EXAMPLES.md is a user-invocable skill.
 #   3. The AGENTS.md `add` capability row lists exactly the directories under skills/add/.
 # Version agreement (README badge, plugin.json, harness.json) is scripts/validate-manifest.sh.
@@ -14,7 +15,7 @@ bad() { echo "FAIL: $1"; fail=1; }
 
 invocable=""
 for f in "$ROOT"/skills/*/SKILL.md; do
-  [[ "$(head -1 "$f")" == "---" ]] && invocable+="$(basename "$(dirname "$f")")"$'\n'
+  [[ "$(head -1 "$f")" == "---" ]] && ! awk 'NR>1 && /^---$/{exit} /^user-invocable:[[:space:]]*false[[:space:]]*$/{found=1} END{exit !found}' "$f" && invocable+="$(basename "$(dirname "$f")")"$'\n'
 done
 invocable=$(LC_ALL=C sort <<<"${invocable%$'\n'}")
 count=$(grep -c . <<<"$invocable")
