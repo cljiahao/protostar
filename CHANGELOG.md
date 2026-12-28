@@ -10,6 +10,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [9.0.2] — 2026-12-28
+
+### Added
+- CI builds and starts the Docker image of each scaffolded stack, including the `dev` target of the Node stacks, on changes that can break an image and monthly: `.github/workflows/image-smoke.yml`.
+
+### Fixed
+- Docker images of scaffolded Next.js, NestJS and Vite + React projects build again: the Node 26 base image has no
+  corepack, so the Dockerfiles install pnpm (or Yarn 1) with `npm` at the version in `packageManager`. Existing projects
+  follow `skills/migrate/docker-pnpm.md`; a harness refresh prints an advisory line when `corepack enable` is still there.
+- The `dev` images answer on a published port for Vite + React, and the Next.js and Vite + React entrypoints run
+  `npm run <script>` in npm projects.
+- On macOS under a UTF-8 `LANG`, `scripts/lint-skills.sh` no longer stops on a scanned file with an invalid byte, and its tests read lint output as bytes.
+
+---
+
 ## [9.0.1] — 2026-12-28
 
 ### Changed
