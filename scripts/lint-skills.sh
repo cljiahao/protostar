@@ -112,6 +112,9 @@ ref_md_files() {
       ! -path '*/template/*' ! -path '*/template-*/*') || true; } | under_root
 }
 
+# An awk that reads the content of scanned files runs with LC_ALL=C: in a UTF-8 locale macOS awk stops at
+# an invalid byte. LC_ALL is not set for the whole script, because some checks count characters.
+
 # ── TIMELESS ──────────────────────────────────────────────────────────────────
 
 check_no_cve_identifiers() {
@@ -173,6 +176,7 @@ check_no_comment_narration() {
   head -n 10 "$patterns" > "$tmp/patterns"
   # Comment bodies go to stdout and their source file to the line-aligned "src" file, so the
   # patterns (anchored with ^) only ever see the comment text, never the path prefix.
+  # \302\240 is the no-break space: [[:space:]] holds it in a UTF-8 locale and not in C.
   # shellcheck disable=SC2016  # awk program: $0 is awk's, not the shell's.
   local extract='
     FNR == 1 { in_bash = 0 }
@@ -182,21 +186,21 @@ check_no_comment_narration() {
       if (!in_bash) next
     }
     FILENAME ~ /\.cjs$/ {
-      if ($0 ~ /^[[:space:]]*\/\//) {
+      if ($0 ~ /^([[:space:]]|\302\240)*\/\//) {
         body = $0
-        sub(/^[[:space:]]*\/\/[[:space:]]?/, "", body)
+        sub(/^([[:space:]]|\302\240)*\/\/([[:space:]]|\302\240)?/, "", body)
         if (body != "") { print body; print FILENAME >> src }
       }
       next
     }
-    /^[[:space:]]*#/ {
+    /^([[:space:]]|\302\240)*#/ {
       body = $0
-      sub(/^[[:space:]]*#[[:space:]]?/, "", body)
+      sub(/^([[:space:]]|\302\240)*#([[:space:]]|\302\240)?/, "", body)
       if (body != "") { print body; print FILENAME >> src }
     }'
   : > "$tmp/src"
-  awk -v src="$tmp/src" "$extract" scripts/*.sh > "$tmp/text" 2>/dev/null || true
-  find "$SKILLS_DIR" -name '*.md' -exec awk -v src="$tmp/src" "$extract" {} + >> "$tmp/text"
+  LC_ALL=C awk -v src="$tmp/src" "$extract" scripts/*.sh > "$tmp/text" 2>/dev/null || true
+  LC_ALL=C find "$SKILLS_DIR" -name '*.md' -exec awk -v src="$tmp/src" "$extract" {} + >> "$tmp/text"
   # The seeded shell scripts are real files under the template trees; they must be scanned too.
   local tpl_files
   tpl_files=$(template_files | grep -E '\.(sh|yml|yaml|toml|py|cjs)$' || true)
@@ -206,9 +210,9 @@ check_no_comment_narration() {
     return
   fi
   # shellcheck disable=SC2086  # newline-separated paths without spaces
-  awk -v src="$tmp/src" "$extract" $tpl_files >> "$tmp/text"
+  LC_ALL=C awk -v src="$tmp/src" "$extract" $tpl_files >> "$tmp/text"
   matches=$(grep -nEf "$tmp/patterns" "$tmp/text" \
-    | awk 'NR == FNR { file[NR] = $0; next }
+    | LC_ALL=C awk 'NR == FNR { file[NR] = $0; next }
            { n = $0; sub(/:.*/, "", n); sub(/^[0-9]+:/, ""); print file[n] ": " $0 }' "$tmp/src" - \
     || true)
   rm -rf "$tmp"
@@ -262,7 +266,7 @@ check_no_old_skill_prefix() {
     fail "Old skill prefix: git grep failed with status $rc, so the repository was not checked"
     return
   fi
-  hits=$(printf '%s\n' "$hits" | OLD="$old" ROOT="$root" awk '
+  hits=$(printf '%s\n' "$hits" | OLD="$old" ROOT="$root" LC_ALL=C awk '
     BEGIN {
       old = ENVIRON["OLD"]; marker = old ": lefthook"
       readme = ENVIRON["ROOT"] "/README.md"
@@ -336,7 +340,7 @@ skillmd_states() {
   local f st
   for f in "$SKILLS_DIR"/*/SKILL.md; do
     [[ -f "$f" ]] || continue
-    st=$(awk -v max=7 '
+    st=$(LC_ALL=C awk -v max=7 '
       { sub(/[ \t\r]+$/, "") }
       NR == 1 { if ($0 != "---") { s = "none"; exit } next }
       /^---$/ { closed = 1; exit }
@@ -380,7 +384,7 @@ check_skillmd_body_length() {
     if [[ -n "$f" ]]; then files+=("$SKILLS_DIR/$f"); fi
   done < <(registered_skillmds)
   if [[ ${#files[@]} -gt 0 ]]; then
-    bad=$(awk '
+    bad=$(LC_ALL=C awk '
       function flush() { if (f != "" && NR_f - fm_end > 30) print f " (" NR_f - fm_end " lines)" }
       FNR == 1 { flush(); f = FILENAME; dashes = 0; fm_end = 0 }
       { NR_f = FNR }
@@ -416,7 +420,7 @@ check_file_line_budget() {
   roots=$(line_budget_roots)
   input=$(registered_skillmds | sed 's/^/@reg:/'; skillmd_states | awk -F'\t' '$1 ~ /^(bigfm|unclosed)/ { print "@fm:" $1 "\t" $2 }'
     sed '/^$/d; s/^/@root:/' <<<"$roots"; sed '/^$/d; s/^/@link:/' <<<"$links"; cat <<<"$files")
-  if ! out=$(awk -v root="$SKILLS_DIR" -v ratchet="$ratchet" '
+  if ! out=$(LC_ALL=C awk -v root="$SKILLS_DIR" -v ratchet="$ratchet" '
     function bad(m) { print m }
     function row_error(s, f,   n, k, a, i) {
       n = split(s, f, "\t")
@@ -567,14 +571,14 @@ check_seeded_skills_scope_tools() {
     return
   fi
   # shellcheck disable=SC2086  # word-splitting is intentional: $files is newline-separated paths
-  report "$(awk '
+  report "$(LC_ALL=C awk '
     /^name: [a-z][a-z-]*-(verify|migrate)$/ { inblock=1; nm=$2; has_tools=0; bare_bash=0; ln=FNR; next }
     inblock && /^allowed-tools:/ {
       has_tools=1
       if ($0 ~ /Bash[^(]/ || $0 ~ /Bash$/) { bare_bash=1 }
       next
     }
-    inblock && /^---[[:space:]]*$/ {
+    inblock && /^---([[:space:]]|\302\240)*$/ {
       if (!has_tools) print FILENAME":"ln": "nm" - missing allowed-tools"
       else if (bare_bash) print FILENAME":"ln": "nm" - bare Bash in allowed-tools (must be scoped, e.g. Bash(pnpm *))"
       inblock=0
@@ -869,7 +873,7 @@ check_migrate_hook_inventory_matches_kit() {
   grep -qF -- 'a source named `<name>.tmpl` is copied to `<name>`' "$migrate" 2>/dev/null || \
     missing+="$migrate — the Template files paragraph must say a source named <name>.tmpl is copied to <name>"$'\n'
   local step_4f3
-  step_4f3=$(awk '/^\*\*Step 4f-3[: ]/ { on = 1; next } /^\*\*Step / { on = 0 } on' "$migrate" 2>/dev/null || true)
+  step_4f3=$(LC_ALL=C awk '/^\*\*Step 4f-3[: ]/ { on = 1; next } /^\*\*Step / { on = 0 } on' "$migrate" 2>/dev/null || true)
   grep -qF -- '<skill-dir>/../scaffold/shared/tc-copy.sh' <<<"$step_4f3" || \
     missing+="$migrate — Step 4f-3 must name <skill-dir>/../scaffold/shared/tc-copy.sh"$'\n'
   for tok in 'scaffold/shared/template-settings-ts/' 'scaffold/shared/template-late/'; do
@@ -1253,7 +1257,7 @@ check_ref_header_prereq_suffix() {
   header "Ref-header prereq carries the §4 'loaded at runtime by' clause"
   local bad
   # shellcheck disable=SC2016  # awk program passed through find -exec.
-  bad=$(find "$SKILLS_DIR" -name '*.md' -exec awk '
+  bad=$(LC_ALL=C find "$SKILLS_DIR" -name '*.md' -exec awk '
     function flush() { if (f != "" && ref && prereq && !ok) print f }
     FNR == 1 { flush(); f = FILENAME; ref = prereq = ok = 0 }
     FNR <= 6 {
@@ -1428,7 +1432,7 @@ check_no_version_pins() {
   local prose
   # shellcheck disable=SC2016  # the awk program is single-quoted on purpose
   prose=$(find "$SKILLS_DIR" -name '*.md' ! -path '*/template/*' ! -path '*/template-*/*' -print0 2>/dev/null \
-    | xargs -0 awk '
+    | LC_ALL=C xargs -0 awk '
         FNR == 1 { infence = 0 }
         /^ {0,3}(```|~~~)/ { infence = !infence; next }
         infence { next }
@@ -1868,7 +1872,7 @@ check_copy_script_single() {
   # and a heredoc piped into a shell. Only skills/**/*.md is scanned: the script itself and the template
   # files are not instructions.
   # shellcheck disable=SC2016  # the awk program is single-quoted on purpose
-  hits=$(find "$SKILLS_DIR" -name '*.md' -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 awk '
+  hits=$(find "$SKILLS_DIR" -name '*.md' -print0 2>/dev/null | LC_ALL=C sort -z | LC_ALL=C xargs -0 awk '
     {
       hit = 0
       # a shell word (any path, bash/sh/zsh/dash/ksh) then a heredoc, with or without a space before it
@@ -1896,7 +1900,7 @@ check_copy_script_single() {
   [[ "$copies" == "$script" ]] || bad+="skills/ must hold exactly one copy script, $script (found: ${copies:-none})"$'\n'
   if [[ -f "$script" && ! -x "$script" ]]; then bad+="$script — not executable"$'\n'; fi
   # Only the Step B3 section counts: the same words elsewhere in the file would satisfy a whole-file grep.
-  b3=$(awk '/^## Step B3[. ]/ { on = 1; next } /^## / { on = 0 } on' "$enf" 2>/dev/null || true)
+  b3=$(LC_ALL=C awk '/^## Step B3[. ]/ { on = 1; next } /^## / { on = 0 } on' "$enf" 2>/dev/null || true)
   if [[ -z "$b3" ]]; then bad+="$enf — no Step B3 section found"$'\n'; fi
   for tok in 'harness-kit.md' 'PART=ci' 'CI=none'; do
     grep -qF -- "$tok" <<<"$b3" || bad+="$enf — Step B3 must name $tok"$'\n'
@@ -1959,7 +1963,7 @@ check_step0_before_install() {
     fi
     if [[ "$st" == fastapi && -n "$step0" ]]; then
       h6b=$(grep -nE '^### 6b\.' "$f" | head -n 1 | cut -d: -f1 || true)
-      hnext=$(awk -v h="${h6b:-0}" 'NR > h && /^### / { print NR; exit }' "$f")
+      hnext=$(LC_ALL=C awk -v h="${h6b:-0}" 'NR > h && /^### / { print NR; exit }' "$f")
       s0=${base_line:-$step0}
       if [[ -z "$h6b" || "$s0" -le "$h6b" || ( -n "$hnext" && "$s0" -ge "$hnext" ) ]]; then
         bad+="$f:$s0 — the Step 0 line must be in the step 6b section"$'\n'
@@ -2005,7 +2009,7 @@ check_agents_marker_not_drifted_to_semver() {
   # Only the marker comment counts; prose mentions like "@4.0.0 through @4.x" are ignored.
   # Numeric per-component compare in awk instead of a sort -V subshell per marker.
   report "$(grep -rnoE '<!-- (protostar|templateCentral): [a-z<>-]+@[0-9]+\.[0-9]+\.[0-9]+' "$SKILLS_DIR/" 2>/dev/null \
-    | awk -v floor="$HARNESS_SCHEMA_VERSION" '
+    | LC_ALL=C awk -v floor="$HARNESS_SCHEMA_VERSION" '
         BEGIN { split(floor, f, ".") }
         {
           v = $0; sub(/.*@/, "", v); split(v, p, ".")
