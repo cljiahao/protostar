@@ -1,1 +1,0 @@
-- Recovering `.claude/harness.json` from `harness.json.bak` now reads the backup in full or stops before anything is written: a symlinked, unreadable or cut-off backup, and a nested, conflicting or malformed version key, no longer record a wrong version, and a partial mark is kept.

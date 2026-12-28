@@ -1,1 +1,0 @@
-- Recovering `.claude/harness.json` now stops before anything is written when a non-empty `harness.json.bak` is not a JSON object (zero-filled, plain text or an array), instead of recording `0.0.0`.

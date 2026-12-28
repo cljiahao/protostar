@@ -1,1 +1,0 @@
-- The released-hash list of the harness refresh holds the files seeded by 9.0.0.
