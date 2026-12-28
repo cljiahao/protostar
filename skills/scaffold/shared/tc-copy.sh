@@ -240,12 +240,13 @@ if [ "$PART" = manifest ]; then
     if [ -L "$bak" ]; then stop "$bak is a symlink"; fi
     [ -f "$bak" ] || stop "$bak is not a regular file"
     [ -r "$bak" ] || stop "$bak cannot be read"
+    # A NUL byte is checked outside awk: macOS awk and mawk treat it differently.
+    [ "$(LC_ALL=C tr -d '\000' <"$bak" | wc -c)" -eq "$(wc -c <"$bak")" ] || stop "$bak: it is not a JSON object"
     # Prints the recorded version, then "partial" when the old record is marked so; on a fault prints the reason and fails. Only keys of the outermost object count.
     old=$(LC_ALL=C awk '
-      function bad(m) { print m; failed = 1; exit 1 }
+      function bad(m) { print m; exit 1 }
       { s = s $0 "\n" }
       END {
-        if (failed) exit 1
         len = length(s)
         for (i = 1; i <= len; i++) {
           c = substr(s, i, 1)
@@ -259,9 +260,13 @@ if [ "$PART" = manifest ]; then
           else if (word) t[n] = t[n] c
           else { t[++n] = c; word = 1 }
         }
+        if (n && t[1] != "{") bad("it is not a JSON object")
         for (i = 1; i <= n; i++) {
           if (t[i] == "{" || t[i] == "[") { depth++; continue }
-          if (t[i] == "}" || t[i] == "]") { depth--; continue }
+          if (t[i] == "}" || t[i] == "]") {
+            if (--depth == 0 && (i < n || t[i] != "}")) bad("it is not a JSON object")
+            continue
+          }
           if (t[i + 1] != ":") continue
           if (t[i] == "\"refresh" && depth == 1 && t[i + 2] == "\"partial") mark = "partial"
           if (t[i] != "\"protostar_version" && t[i] != "\"templatecentral_version") continue

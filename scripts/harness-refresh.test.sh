@@ -1329,6 +1329,21 @@ printf '{ "protostar_version": "7.0.0", "templatecentral_version": "6.0.0" }\n' 
 printf '{ "protostar_version": "7.0" }\n' >"$B"; refused "short version" "protostar_version is not x.y.z"
 printf '{ "templatecentral_version": 7 }\n' >"$B"; refused "number version" "templatecentral_version is not x.y.z"
 printf '{ "protostar_version": "7.0.0",\n' >"$B"; refused "cut-off .bak" "is cut off"
+printf '{ "protostar_version": "7.0' >"$B"; refused "cut off in a string" "cut off inside a string"
+printf '{ "protostar_version": "7.0.0", "protostar_version": "6.0.0" }\n' >"$B"; refused "one key, two values" "two values of protostar_version differ"
+head -c 4096 /dev/zero >"$B"; refused "zero-filled .bak" "is not a JSON object"
+printf '{ "protostar_version": "7.0.0" }\000\n' >"$B"; refused "NUL after the object" "is not a JSON object"
+printf 'not json\n' >"$B"; refused "plain text .bak" "is not a JSON object"
+printf '[]\n' >"$B"; refused "array .bak" "is not a JSON object"
+printf '{ "protostar_version": "7.0.0" } x\n' >"$B"; refused "text after the object" "is not a JSON object"
+printf '{ "stack": "nestjs" ]\n' >"$B"; refused "object closed by ]" "is not a JSON object"
+: >"$B"; recover
+check "empty .bak: exits 0" 0 $rc
+check "empty .bak: records 0.0.0" "0.0.0" "$(verof "$BD")"
+check "empty .bak: marked partial" 1 "$(grep -c '"refresh": "partial"' "$BD/.claude/harness.json")"
+printf ' \r\n\t\n' >"$B"; recover
+check "blank .bak: exits 0" 0 $rc
+check "blank .bak: records 0.0.0" "0.0.0" "$(verof "$BD")"
 printf '{\r\n "protostar_version"\n:\n"7.0.0" ,"templatecentral_version":"7.0.0"\r\n}\r\n' >"$B"; recover
 check "spaced keys and values: exits 0" 0 $rc
 check "spaced keys and values: the version is kept" "7.0.0" "$(verof "$BD")"
