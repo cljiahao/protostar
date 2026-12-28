@@ -214,8 +214,9 @@ pool_collect() {
 # ── end probe pool ───────────────────────────────────────────────────────────
 
 # section <output> <header substring> — the lines of one check's section.
+# LC_ALL=C: the output can hold bytes that are not valid in the caller's locale, and macOS awk stops on them.
 section() {
-  awk -v h="$2" '/^── / { on = (index($0, h) > 0); next } on { print }' <<<"$1"
+  LC_ALL=C awk -v h="$2" '/^── / { on = (index($0, h) > 0); next } on { print }' <<<"$1"
 }
 
 # damage_and_lint <work dir> <mutation function> — run the linter on a damaged copy; sets OUT.
@@ -978,6 +979,18 @@ fails comment_narration_scans_template_yml "Change-narration comments" narration
 fails comment_narration_scans_template_toml "Change-narration comments" narration_in_template_toml "Renamed from old"
 fails comment_narration_scans_template_py "Change-narration comments" narration_in_template_py "Updated for python"
 fails comment_narration_scans_template_cjs "Change-narration comments" narration_in_template_cjs "Moved the check here"
+# Byte probes: under a UTF-8 LANG with LC_ALL unset, an awk that is not run with LC_ALL=C stops at the byte.
+utf8_lang() { unset LC_ALL LC_CTYPE; export LANG=en_US.UTF-8; }
+narration_beside_invalid_byte() { utf8_lang; printf '\n\377\n# Added a retry loop\n' >> "$SH/template/.claude/hooks/session-context.sh"; }
+narration_after_no_break_space() { utf8_lang; printf '\n\302\240# Added an indented loop\n' >> "$SH/template/.claude/hooks/session-context.sh"; }
+line_budget_over_after_invalid_byte() { utf8_lang; mkdir -p "$S/zz"; { printf '\377\n'; awk 'BEGIN { for (i = 1; i <= 151; i++) print "line " i }'; } > "$S/zz/y.md"; }
+if locale -a | grep -iE '^en_US\.utf-?8$' > /dev/null; then
+  fails comment_narration_fails_after_an_invalid_byte "Change-narration comments" narration_beside_invalid_byte "Added a retry loop"
+  fails comment_narration_fails_after_a_no_break_space "Change-narration comments" narration_after_no_break_space "Added an indented loop"
+  fails line_budget_fails_after_an_invalid_byte "file line budget" line_budget_over_after_invalid_byte "zz/y.md: 152 lines"
+else
+  echo "lint-skills.test: SKIPPED byte probes: this machine has no en_US.UTF-8 locale"
+fi
 
 # ── check_no_old_skill_prefix ────────────────────────────────────────────────
 # The old prefix is built from a variable so that this file passes the check it tests.
