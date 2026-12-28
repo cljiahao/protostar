@@ -59,6 +59,30 @@ refresh
 check 2 "$RC" "a null first route key does not hide a second one"
 has '2 "route" keys' "$OUT" "the null-first route case counts both keys"
 
+# The corepack advisory (kept here for the same wiring reason): one line that names the guide, the same exit status, and no change to the project.
+ADVICE='skills/migrate/docker-pnpm.md'
+advice() { printf '%s\n' "$OUT" | grep -c -- "$ADVICE"; }
+proj '{"stack":"nestjs","route":"adopt"}'
+printf 'FROM deps AS dev\nRUN pnpm run build\n' > "$P/Dockerfile"
+printf '# no corepack enable here\nexec pnpm "$@"\n' > "$P/docker-entrypoint.sh"
+refresh
+check 0 "$RC" "control: a Docker setup without corepack"
+check 0 "$(advice)" "control: no advisory, and a comment does not count"
+for f in Dockerfile docker-entrypoint.sh; do
+  proj '{"stack":"nestjs","route":"adopt"}'
+  printf 'RUN corepack enable pnpm && pnpm i\n' > "$P/$f"
+  cp "$P/$f" "$T/before"
+  refresh
+  check 0 "$RC" "the advisory in $f does not fail the run"
+  check 1 "$(advice)" "a $f that calls corepack enable gets one advisory line"
+  check 0 "$(cmp -s "$T/before" "$P/$f"; echo $?)" "$f is not changed"
+done
+proj '{"stack":"nestjs","route":"adopt"}'
+printf 'RUN corepack enable pnpm\n' > "$P/Dockerfile"
+cp "$P/Dockerfile" "$P/docker-entrypoint.sh"
+refresh
+check 1 "$(advice)" "both files matching still give one line"
+
 # gen-pristine-hashes.sh failure paths (kept here: this test is already wired into the gates; a separate file would need run-gates.map and the workflow).
 GENS="$REPO_ROOT/skills/migrate/general/gen-pristine-hashes.sh"
 STRIP="$REPO_ROOT/skills/scaffold/shared/strip-stack-blocks.sh"

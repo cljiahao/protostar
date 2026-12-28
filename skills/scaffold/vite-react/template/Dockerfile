@@ -40,9 +40,15 @@ RUN apk upgrade --no-cache \
 # postcss, etc.) for builder and dev stages.
 FROM base AS deps
 COPY package.json yarn.lock* package-lock.json* pnpm-lock.yaml* .npmrc* pnpm-workspace.yaml* ./
+# The Node image ships npm only (no corepack, pnpm or yarn): install the manager at the version package.json pins.
 RUN \
-  if [ -f pnpm-lock.yaml ]; then corepack enable pnpm && pnpm i --frozen-lockfile; \
-  elif [ -f yarn.lock ]; then yarn --frozen-lockfile; \
+  pm="$(node -p "String(require('./package.json').packageManager || '').split('+')[0]")" || exit 1; \
+  if [ -f pnpm-lock.yaml ]; then \
+    case "$pm" in pnpm@[0-9]*) npm install -g "pnpm@${pm#pnpm@}" && pnpm i --frozen-lockfile ;; \
+      *) echo 'pnpm-lock.yaml needs "packageManager": "pnpm@<version>" in package.json' >&2; exit 1 ;; esac; \
+  elif [ -f yarn.lock ]; then \
+    case "$pm" in yarn@1.*) npm install -g "yarn@${pm#yarn@}" && yarn --frozen-lockfile ;; \
+      *) echo 'yarn.lock needs "packageManager": "yarn@1.<minor>.<patch>" in package.json' >&2; exit 1 ;; esac; \
   elif [ -f package-lock.json ]; then npm ci; \
   else echo "Lockfile not found." && exit 1; \
   fi
@@ -53,7 +59,7 @@ FROM deps AS builder
 ENV NODE_OPTIONS=--max-old-space-size=4096
 COPY ./ ./
 RUN \
-  if [ -f pnpm-lock.yaml ]; then corepack enable pnpm && pnpm run build; \
+  if [ -f pnpm-lock.yaml ]; then pnpm run build; \
   elif [ -f yarn.lock ]; then yarn run build; \
   elif [ -f package-lock.json ]; then npm run build; \
   else echo "Lockfile not found." && exit 1; \
@@ -68,7 +74,9 @@ COPY ./ ./
 RUN apk add --no-cache curl \
     && chmod +x docker-entrypoint.sh
 ENTRYPOINT ["./docker-entrypoint.sh"]
-CMD ["dev"]
+# Vite listens on localhost only, which a published port cannot reach. Set here, not in vite.config.ts, so a
+# dev server outside a container stays private.
+CMD ["dev", "--host", "0.0.0.0"]
 
 # ---- Production ----
 # Minimal Nginx image serving static dist/ output. No Node.js runtime needed.

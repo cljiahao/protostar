@@ -42,6 +42,12 @@ The harness refresh updates harness files only; source the plugin generated earl
 - Renamed: an app from 6.2.0 or later that sets the earlier variable (ending `_PORTAL_ORIGIN`) in deploy config or `.env.example` is silently denied framing. Rename it to `EMBED_PARENT_ORIGIN` there and re-copy the code per the same guide.
 - Current: the framing files that guide lists, under `skills/scaffold/`.
 
+## Review by hand: Docker image on Node 26
+
+- Older: `Dockerfile` and `docker-entrypoint.sh` ran `corepack enable pnpm`. Node 26 images have no corepack, so `docker build` stops with `corepack: not found`.
+- Recognise: either file contains `corepack enable`.
+- Fix: the steps in `skills/migrate/docker-pnpm.md`.
+
 ## Review by hand: NestJS roles guard
 
 - Older: the roles guard read `user.roles` and called `some` on it directly, so a user object with no roles list threw (a 500) instead of denying, and a list holding non-strings was matched loosely.

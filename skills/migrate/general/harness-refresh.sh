@@ -682,6 +682,14 @@ fi
 
 [ -z "$ROUTE_NOTE" ] || echo "note: $ROUTE_NOTE"
 [ -z "$ROUTE_NOTE_INFO" ] || echo "note: $ROUTE_NOTE_INFO"
+# Dockerfile and docker-entrypoint.sh belong to the project, so the refresh never rewrites them and only names the guide.
+for f in Dockerfile docker-entrypoint.sh; do
+  [ -f "$P/$f" ] && [ ! -L "$P/$f" ] || continue
+  if grep -v '^[[:space:]]*#' "$P/$f" 2>/dev/null | grep 'corepack enable' >/dev/null; then
+    echo "note: Dockerfile or docker-entrypoint.sh still calls corepack enable, which Node 26 images do not have; follow skills/migrate/docker-pnpm.md (advisory, nothing is changed)."
+    break
+  fi
+done
 if [ "$ROUTE" = adopt ]; then echo "note: route adopt: --apply also runs the project's test suite once with coverage (scripts/set-coverage-floor.sh) and writes the measured floor into the vitest, vite, jest or pytest coverage config when none is recorded; it also appends '# NAME=' lines to .env.example and may rewrite knip.jsonc, eslint.config.mjs and package.json with the project's prettier (a whole-file reformat)."; fi
 if [ "$ROUTE" = adopt ]; then echo "note: route adopt: --apply also runs the adopt part (tc-copy.sh TC_PART=adopt): it appends the gate-output lines to .gitignore, the seeded files to .prettierignore (TypeScript), jscpd to package.json (TypeScript) and the dev tools to requirements-dev.txt (fastapi) when they are missing, and rewrites no other line (when package.json lacks jscpd it is re-serialised once to add it, sorted devDependencies; a second run changes no byte)."; fi
 
