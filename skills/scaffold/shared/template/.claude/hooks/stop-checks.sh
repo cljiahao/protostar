@@ -193,7 +193,7 @@ probe() {
   [ "$EC" -eq 0 ] || { echo "$msg" >&2; block "$label"; }
 }
 # tc-only: nestjs nextjs vite-react
-command -v pnpm >/dev/null 2>&1 || { echo "Stop gate cannot run: pnpm is unavailable; install it (corepack enable)." >&2; block pnpm; }
+command -v pnpm >/dev/null 2>&1 || { echo "Stop gate cannot run: pnpm is unavailable; install it (npm install -g pnpm@<packageManager version>)." >&2; block pnpm; }
 probe "tsc --version" "Stop gate cannot run: tsc is unavailable (pnpm exec tsc); run pnpm install." pnpm exec tsc --version
 run pnpm exec tsc --noEmit --incremental
 [ "$EC" -eq 0 ] || fail tsc

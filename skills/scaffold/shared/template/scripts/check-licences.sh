@@ -47,7 +47,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Prints "name@version<TAB>licence" for each installed package of a pnpm project.
 list_pnpm() {
-  command -v pnpm > /dev/null 2>&1 || die "pnpm is not installed. Install it (corepack enable) and run pnpm install first."
+  command -v pnpm > /dev/null 2>&1 || die "pnpm is not installed. Install it (npm install -g pnpm@<packageManager version>) and run pnpm install first."
   command -v node > /dev/null 2>&1 || die "node is not installed. Install Node.js, then run this again."
   pnpm licenses list --json > "$tmp/pnpm.json" 2> "$tmp/pnpm.err" || die "pnpm licenses list failed: $(head -n 3 "$tmp/pnpm.err" | tr '\n' ' ')Run pnpm install first."
   node -e '

@@ -6,7 +6,6 @@ MODE="${1:-prod}"
 if [ -f "yarn.lock" ]; then
   PM="yarn"
 elif [ -f "pnpm-lock.yaml" ]; then
-  corepack enable pnpm
   PM="pnpm"
 else
   PM="npm"
