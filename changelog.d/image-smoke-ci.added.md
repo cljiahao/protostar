@@ -1,0 +1,1 @@
+- CI builds and starts the Docker image of each scaffolded stack, including the `dev` target of the Node stacks, on changes that can break an image and monthly: `.github/workflows/image-smoke.yml`.

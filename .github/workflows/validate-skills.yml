@@ -40,6 +40,7 @@ jobs:
       contents: read
     outputs:
       mode: ${{ steps.classify.outputs.mode }}
+      images: ${{ steps.images.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -55,6 +56,25 @@ jobs:
           [ "$mode" = docs-only ] || mode=full
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "Change mode: $mode" >> "$GITHUB_STEP_SUMMARY"
+      - name: Decide whether the image smoke jobs run
+        id: images
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          images=$(bash scripts/ci-image-changes.sh "$EVENT" "$BASE_SHA" "$HEAD_SHA" 2>/dev/null) || images=true
+          [ "$images" = false ] || images=true
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "Run image smoke: $images" >> "$GITHUB_STEP_SUMMARY"
+
+  image-smoke:
+    name: Image smoke
+    needs: changes
+    if: needs.changes.outputs.images != 'false'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/image-smoke.yml
 
   lint-negative-tests-1:
     name: Lint check negative tests, shard 1/3
@@ -1059,6 +1079,8 @@ jobs:
         run: bash scripts/gate-ratchet.test.sh
       - name: Install PyYAML for the yaml checks
         run: python3 -c 'import yaml' 2>/dev/null || sudo apt-get install -y python3-yaml || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
+      - name: Image smoke and image-change classifier tests
+        run: bash scripts/deploy-smoke.test.sh
       - name: The shards cover every unit once and the workflow runs every shard
         run: bash scripts/lint-skills-shard.test.sh
       - name: The probe pool of that test reports crashed, truncated and missing probes
@@ -1143,6 +1165,7 @@ jobs:
     if: always()
     needs:
       - changes
+      - image-smoke
       - docs-checks
       - shell-lint
       - run-gates-tests
@@ -1197,13 +1220,17 @@ jobs:
         run: |
           set -euo pipefail
           # A job may be skipped only when `changes` succeeded and said docs-only on a pull request (the
-          # heavy jobs), or for frozen-gates on a push. Everything else must be success, `changes` included.
+          # heavy jobs), for image-smoke when `changes` said no image can be affected, or for frozen-gates on a
+          # push. Everything else must be success, `changes` included.
           bad=$(jq -r --arg ev "$EVENT" '
             (.changes.result == "success" and .changes.outputs.mode == "docs-only" and $ev == "pull_request") as $docs
+            | (.changes.result == "success" and .changes.outputs.images == "false" and $ev == "pull_request") as $noimages
             | ["changes", "docs-checks", "quick-checks", "small-gates", "shell-lint", "run-gates-tests", "frozen-gates"] as $always
             | to_entries[]
             | select(if .key == "frozen-gates" and $ev != "pull_request"
                      then .value.result != "skipped"
+                     elif .key == "image-smoke"
+                     then .value.result != "success" and (($noimages and .value.result == "skipped") | not)
                      elif (.key as $k | $always | index($k)) != null then .value.result != "success"
                      elif $docs then (.value.result != "success" and .value.result != "skipped")
                      else .value.result != "success" end)
