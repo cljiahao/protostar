@@ -72,6 +72,7 @@ dcc1c23a04e7cbbff10e9d2acc6342193756f0383612a64b88e9603d322eb4d8	5.4.0	.claude/h
 2cecfc7c749601cc81fb51a4a107afbdbfae66cd953bb73c73e9f38ffa3b7b19	5.14.0	.claude/hooks/stop-checks.sh
 537e2c27e17ac1865238b73d28de9c2931f3d61713c86b58a39781638d954ab6	4.5.0	.claude/hooks/stop-checks.sh
 7e92d1e1f0f24e0de610407ac32c616d5a48c11a474f69dc00be66c68f333989	8.1.0	.claude/hooks/stop-checks.sh
+b3c242cb2d3ae93e5982f95058edf1572a2630520c7bb49d78a005afb41179dd	9.0.2	.claude/hooks/stop-checks.sh
 bfff96de3b5b6045a9f0c8d8704f67bd5602afcd4b5e3fe7859fbde913d629c2	6.0.0	.claude/hooks/stop-checks.sh
 cec70223a8372e46ad2e0246f107b7a4147822086bb1d2bcc0833eb2f4b5bb4f	8.0.0	.claude/hooks/stop-checks.sh
 e04aefc8335b7e67f3fa26e25d060d04c1f14a6a96eeb79ceeaa88f8ec54b659	4.5.0	.claude/hooks/stop-checks.sh
@@ -282,6 +283,7 @@ ea8ff4dc2f1ff420674be89cf6af18843490614a88af2200d679495a69d3f09a	8.1.0	scripts/c
 d5b8d21bc41c33aeedb93db8b19994f663ecb1e6c51c1d26f11e6c928e756f28	8.0.0	scripts/check-import-layers.sh
 5ddab62b21719bf572126623c981639552768da9577a3476e99a8c619a8c9c18	8.1.0	scripts/check-licences.sh
 6ee61348b36ab07d27c1d6619a6858a09fdb6176f92bdd694dab28d938d007ec	9.0.0	scripts/check-licences.sh
+8e091c3d0a678cc9e98b5fae40d777ea512646a7477696c907df9e274949191c	9.0.2	scripts/check-licences.sh
 d17bb48216ff625cb2b88897223e497ec61d1046d893fc2e8b10c4050b00ff86	8.0.0	scripts/check-licences.sh
 a5e8d494f16420ec96726ff249188734bddaec3c7bcad60db68e09cdd3b08a37	8.0.0	scripts/check-py-sonar.sh
 c8ed30f9e5f720befb60abfdb3c14c95809f2a45a156d074318a6b2c8367be8f	8.1.0	scripts/check-py-sonar.sh
@@ -315,6 +317,7 @@ e78def823e7b0ac603921994a4d5d280aeccde717d854556dbad6a59f91a4fa7	8.1.0	scripts/g
 47f7a25c5f47815145b649cd7719c8cd2b923846a5fcccc6255ad7c2a5886e6f	9.0.0	scripts/gate-ratchet.sh
 ab432bda922ef6ba0eb674fb96e0c44b0c6f3816002769390899639fbc9c107e	8.0.0	scripts/gate-ratchet.sh
 bdb63608b98eacaf909fe3576f151be0df257b88cde0f3457033a9d38bb5f97a	8.1.0	scripts/gate-ratchet.sh
+491d1b2754ecdf1682348cb058e493a95c50ead7359cc275e4a981bf6a69898a	9.0.2	scripts/generate-sbom.sh
 8daea2bed5cb4f7986879b6dae7f1614573c499b7540d5588e1e20cb6a8cc96a	8.0.0	scripts/generate-sbom.sh
 acc602498a3c2cf5cf37bef5cddd4da9e148cad2e7df37b0faad769f89580073	8.1.0	scripts/generate-sbom.sh
 b3945029527a5d44b6201461d8b1c906389a2cf72cc0d6f0e8c6d7eea85c6669	9.0.0	scripts/generate-sbom.sh
