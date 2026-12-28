@@ -1,0 +1,39 @@
+name: Image smoke
+
+# Scaffolds each stack, builds its image, starts it and requires an HTTP 200 (scripts/deploy-smoke.sh).
+# validate-skills.yml calls it for a change that can break an image, so a red job blocks the merge there; the
+# schedule covers a base image or registry that changes without a commit.
+on:
+  workflow_call:
+  schedule:
+    - cron: "0 4 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Image smoke (${{ matrix.stack }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [nextjs, vite-react, nestjs, fastapi]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: '26'
+      - name: Enable the pnpm that each scaffold pins
+        run: corepack enable
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Build the scaffolded image, start it and check it answers HTTP
+        env:
+          STACK: ${{ matrix.stack }}
+        run: bash scripts/deploy-smoke.sh "$STACK" --image-only --require-docker

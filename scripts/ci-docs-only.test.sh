@@ -97,7 +97,7 @@ jobs = doc["jobs"]
 what = sys.argv[2]
 if what == "ungated":
     # every job that has no docs-only skip, other than changes and all-checks
-    print("\n".join(sorted(k for k, v in jobs.items() if k not in ("changes", "all-checks") and v.get("if") != "needs.changes.outputs.mode != 'docs-only'")))
+    print("\n".join(sorted(k for k, v in jobs.items() if k not in ("changes", "all-checks") and v.get("if") != "needs.changes.outputs.mode != 'docs-only'" and k != "image-smoke")))
 elif what == "gated-needs":
     bad = [k for k, v in jobs.items() if v.get("if") == "needs.changes.outputs.mode != 'docs-only'" and v.get("needs") != "changes"]
     print("\n".join(bad))
@@ -135,9 +135,8 @@ mkdir -p "$T/ac/scripts" "$T/ac/.github/workflows"; cp "$ROOT/scripts/workflow-j
 needs_json() {
   wfq ids | jq -R . | jq -s --arg cr "$1" --arg cm "$2" --arg hr "$3" '
     map(. as $k | {key: $k, value: {result: "success", outputs: {}}}) | from_entries
-    | .changes = {result: $cr, outputs: {mode: $cm}}
     | with_entries(if (.key | IN("changes","docs-checks","quick-checks","small-gates","shell-lint","run-gates-tests","frozen-gates")) then . else .value.result = $hr end)
-    | .changes = {result: $cr, outputs: {mode: $cm}}'
+    | .changes = {result: $cr, outputs: {mode: $cm, images: (if $cm == "docs-only" then "false" else "true" end)}}'
 }
 ac() { (cd "$T/ac" && NEEDS="$1" EVENT="$2" bash "$script" >/dev/null 2>&1; echo $?); }
 check 0 "$(ac "$(needs_json success full success)" pull_request)" "all-checks: everything success passes"

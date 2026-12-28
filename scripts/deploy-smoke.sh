@@ -1,44 +1,64 @@
 #!/usr/bin/env bash
 # scripts/deploy-smoke.sh — scaffold one stack into a scratch dir, then prove it builds and runs as deployed.
 #
-# Usage: bash scripts/deploy-smoke.sh <nextjs|vite-react|fastapi|nestjs> [--no-docker] [--keep]
+# Usage: bash scripts/deploy-smoke.sh <nextjs|vite-react|fastapi|nestjs> [--image-only] [--require-docker] [--no-docker] [--keep]
 #   Scaffolds with the same tc-copy.sh parts the scaffold skills run, installs dependencies, runs the
 #   stack's own build / lint / typecheck / test, builds the template Dockerfile, runs the container and
-#   checks it answers HTTP (/health for the APIs, / for the frontends), then runs .claude/verify-harness.sh.
+#   checks it answers HTTP 200 (/health for the APIs, /api/health for nextjs, / for vite-react). For the
+#   three Node stacks it also builds the `dev` target and checks the dev server its entrypoint starts
+#   answers the same path. Then runs .claude/verify-harness.sh.
 #   Prints a PASS/FAIL/SKIP row per step with the first failing line; exit 1 on any FAIL.
-#   --no-docker  skip the two Docker steps (also what happens when no Docker daemon answers)
+#   --image-only      scaffold, install and the Docker steps only (the other CI jobs prove the rest)
+#   --require-docker  no Docker daemon is a failure (exit 1) instead of SKIP rows; CI passes it
+#   --no-docker       skip the Docker steps (also what happens when no Docker daemon answers)
 #   DEPLOY_SMOKE_CA_FILE=<pem>  for a network that re-signs TLS: the CA is passed to the build as a BuildKit secret
 #                and appended to the image trust store before each `RUN apk`, in the scratch Dockerfile only
-#   --keep       leave the scratch dir (printed at the end) instead of removing it
+#   --keep            leave the scratch dir (printed at the end) instead of removing it
 # Needs network (package registries, shadcn registry, Docker base images), git, node, pnpm (TS stacks),
 # python3.14 (fastapi), docker. Run it outside a sandbox.
+# Will not catch: an image that fails only on an architecture other than the runner's; a build that fails only
+# for a registry behind a TLS-inspecting proxy; any runtime behaviour beyond the one HTTP answer.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COPY="$REPO_ROOT/skills/scaffold/shared/tc-copy.sh"
-STACK="" DOCKER=1 KEEP=0
+STACK="" DOCKER=1 KEEP=0 IMAGE_ONLY=0 REQUIRE_DOCKER=0
 for a in "$@"; do
   case "$a" in
     --no-docker) DOCKER=0 ;;
     --keep) KEEP=1 ;;
-    -h | --help) sed -n 2,12p "${BASH_SOURCE[0]}"; exit 0 ;;
+    --image-only) IMAGE_ONLY=1 ;;
+    --require-docker) REQUIRE_DOCKER=1 ;;
+    -h | --help) sed -n '2,/^set /p' "${BASH_SOURCE[0]}" | sed '$d'; exit 0 ;;
     nextjs | vite-react | fastapi | nestjs) STACK="$a" ;;
     *) echo "deploy-smoke: unknown argument $a" >&2; exit 2 ;;
   esac
 done
-[[ -n "$STACK" ]] || { echo "usage: deploy-smoke.sh <nextjs|vite-react|fastapi|nestjs> [--no-docker] [--keep]" >&2; exit 2; }
+[[ -n "$STACK" ]] || { echo "usage: deploy-smoke.sh <nextjs|vite-react|fastapi|nestjs> [--image-only] [--require-docker] [--no-docker] [--keep]" >&2; exit 2; }
+[[ $REQUIRE_DOCKER -eq 1 && $DOCKER -eq 0 ]] && { echo "deploy-smoke: --require-docker and --no-docker contradict each other" >&2; exit 2; }
+# Checked before the scaffold so that a missing daemon fails in seconds.
+if [[ $DOCKER -eq 1 ]] && ! docker info > /dev/null 2>&1; then
+  if [[ $REQUIRE_DOCKER -eq 1 ]]; then
+    echo "deploy-smoke: FAIL: no Docker daemon answers and --require-docker is set" >&2
+    exit 1
+  fi
+  echo "deploy-smoke: no Docker daemon answers; skipping the Docker steps" >&2
+  DOCKER=0
+fi
 
-W=$(mktemp -d) || exit 2
+W=$(mktemp -d "${TMPDIR:-/tmp}/deploy-smoke.XXXXXX") || exit 2
 P="$W/proj"
 LOGS="$W/logs"
 mkdir -p "$P" "$LOGS"
 NAME="tcsmoke-$STACK"
-IMG="$NAME:smoke"
+# unique per run, so that two runs on one daemon do not replace or remove each other's image
+IMG="$NAME:smoke-$$"
+DEV_IMG="$NAME:smoke-dev-$$"
 CID=""
 # shellcheck disable=SC2317,SC2329
 cleanup() {
   [[ -n "$CID" ]] && docker rm -f "$CID" > /dev/null 2>&1
-  docker image rm -f "$IMG" > /dev/null 2>&1
+  [[ $DOCKER -eq 1 ]] && docker image rm -f "$IMG" "$DEV_IMG" > /dev/null 2>&1
   if [[ $KEEP -eq 1 ]]; then echo "kept: $W"; else rm -rf "$W"; fi
 }
 trap cleanup EXIT
@@ -53,6 +73,8 @@ failing_line() {
   [[ -n "$l" ]] || l=$(grep -v '^[[:space:]]*$' "$1" 2> /dev/null | tail -n 1 | cut -c1-200)
   printf '%s' "$l"
 }
+# The logs go with the scratch dir, so a failure prints its end here: a CI job has nothing else to diagnose from.
+show_log() { echo "---- $1: end of log ----" >&2; tail -n 30 "$2" >&2; }
 # step <label> <command...> — run in the project; true when it passes
 step() {
   local label="$1"; shift
@@ -60,6 +82,7 @@ step() {
   echo ">> $label: $*" >&2
   if (cd "$P" && "$@") > "$log" 2>&1; then row "$label" PASS; return 0; fi
   row "$label" FAIL "$(failing_line "$log")"
+  show_log "$label" "$log"
   return 1
 }
 skip() { row "$1" SKIP "$2"; }
@@ -82,8 +105,10 @@ case "$STACK" in
     step install bash -c '
       set -e
       python3.14 -m venv .venv && . .venv/bin/activate
-      pip install "fastapi>=0.162.5" "uvicorn[standard]" "pydantic>=2.14.3" pydantic-settings python-dotenv "python-multipart>=0.0.33" "structlog>=26.1.0" "starlette>=1.10.0" "certifi>=2026.10.23"
-      pip freeze > requirements.txt
+      printf "%s\n" "fastapi>=0.162.5" "uvicorn[standard]" "pydantic>=2.14.3" pydantic-settings python-dotenv "python-multipart>=0.0.33" "structlog>=26.1.0" "starlette>=1.10.0" "certifi>=2026.10.23" > requirements.in
+      pip install uv==0.13.7
+      uv pip compile requirements.in --universal --generate-hashes -o requirements.txt
+      pip install --require-hashes -r requirements.txt
       pip install -r requirements-dev.txt
       pip check' ;;
   *)
@@ -98,7 +123,14 @@ if [[ "$STACK" == nextjs || "$STACK" == vite-react ]] && [[ $INSTALLED -eq 1 ]];
 fi
 
 # ── build / lint / typecheck / test ──
-if [[ $INSTALLED -eq 1 ]]; then
+if [[ $IMAGE_ONLY -eq 1 ]]; then
+  # The image build formats nothing and lints nothing, so only what changes the files it copies runs here.
+  case "$STACK" in
+    fastapi) ;;
+    *) [[ $INSTALLED -eq 1 ]] && (cd "$P" && pnpm format) > "$LOGS/format.log" 2>&1 ;;
+  esac
+  for s in build lint typecheck test; do skip "$s" "--image-only"; done
+elif [[ $INSTALLED -eq 1 ]]; then
   case "$STACK" in
     fastapi)
       V=". .venv/bin/activate"
@@ -129,10 +161,39 @@ part ci github
 part manifest
 
 # ── docker ──
-if [[ $DOCKER -eq 1 ]] && ! docker info > /dev/null 2>&1; then
-  echo "deploy-smoke: no Docker daemon answers; skipping the Docker steps" >&2
-  DOCKER=0
-fi
+# serve <row label> <image> <port in the container> <path> <seconds> — run the image as a user would and pass
+# only on HTTP 200 from the host. The daemon picks a free loopback port, so no other service can answer for it.
+serve() {
+  local label="$1" image="$2" port_in="$3" path="$4" tries="$5" log="$LOGS/${1// /_}.log" addr="" code=000
+  if ! CID=$(docker run -d -p "127.0.0.1::$port_in" "$image" 2> "$log") || [[ -z "$CID" ]]; then
+    row "$label" FAIL "$(failing_line "$log")"
+    show_log "$label" "$log"
+  else
+    addr=$(docker port "$CID" "$port_in/tcp" 2> "$log" | head -n 1)
+    if [[ -z "$addr" ]]; then
+      docker logs "$CID" >> "$log" 2>&1
+      row "$label" FAIL "no published port; $(failing_line "$log")"
+      show_log "$label" "$log"
+    else
+      for _ in $(seq 1 "$tries"); do
+        code=$(curl -s --noproxy '*' --max-time 10 -o "$LOGS/http.body" -w '%{http_code}' "http://$addr$path" 2> /dev/null)
+        [[ "$code" == 200 ]] && break
+        [[ "$(docker inspect -f '{{.State.Running}}' "$CID" 2> /dev/null)" == true ]] || break
+        sleep 1
+      done
+      if [[ "$code" == 200 ]]; then
+        row "$label" PASS "GET $path -> 200"
+      else
+        docker logs "$CID" > "$log" 2>&1
+        row "$label" FAIL "GET $path -> ${code:-000}; $(failing_line "$log")"
+        show_log "$label" "$log"
+      fi
+    fi
+  fi
+  [[ -n "$CID" ]] && docker rm -f "$CID" > /dev/null 2>&1
+  CID=""
+}
+
 if [[ $DOCKER -eq 1 ]]; then
   PORT_IN=3000 PATH_OK=/
   case "$STACK" in
@@ -154,37 +215,32 @@ if [[ $DOCKER -eq 1 ]]; then
     BUILD_ARGS=(--secret "id=ca,src=$DEPLOY_SMOKE_CA_FILE")
   fi
   if step "docker build" docker build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} -t "$IMG" .; then
-    HP=$((20000 + RANDOM % 20000))
-    # a non-http-proxy stack needs no env; the APIs read src/.env or the defaults baked into the image
-    CID=$(docker run -d -p "$HP:$PORT_IN" "$IMG" 2> "$LOGS/run.log")
-    if [[ -z "$CID" ]]; then
-      row "container http" FAIL "$(failing_line "$LOGS/run.log")"
-    else
-      code=000
-      for _ in $(seq 1 30); do
-        code=$(curl -s -o "$LOGS/http.body" -w '%{http_code}' "http://127.0.0.1:$HP$PATH_OK" 2> /dev/null)
-        [[ "$code" == 200 ]] && break
-        [[ "$(docker inspect -f '{{.State.Running}}' "$CID" 2> /dev/null)" == true ]] || break
-        sleep 1
-      done
-      if [[ "$code" == 200 ]]; then
-        row "container http" PASS "GET $PATH_OK -> 200"
-      else
-        docker logs "$CID" > "$LOGS/container.log" 2>&1
-        row "container http" FAIL "GET $PATH_OK -> $code; $(failing_line "$LOGS/container.log")"
-      fi
-      docker rm -f "$CID" > /dev/null 2>&1
-      CID=""
-    fi
+    serve "container http" "$IMG" "$PORT_IN" "$PATH_OK" 30
   else
     skip "container http" "docker build failed"
+  fi
+  if [[ "$STACK" != fastapi ]]; then
+    if step "docker build dev" docker build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} --target dev -t "$DEV_IMG" .; then
+      # a first request compiles the app on demand, which is slower than serving a built one
+      serve "dev http" "$DEV_IMG" "$PORT_IN" "$PATH_OK" 90
+    else
+      skip "dev http" "docker build dev failed"
+    fi
   fi
 else
   skip "docker build" "docker unavailable or --no-docker"
   skip "container http" "docker unavailable or --no-docker"
+  if [[ "$STACK" != fastapi ]]; then
+    skip "docker build dev" "docker unavailable or --no-docker"
+    skip "dev http" "docker unavailable or --no-docker"
+  fi
 fi
 
-step verify-harness bash .claude/verify-harness.sh || true
+if [[ $IMAGE_ONLY -eq 1 ]]; then
+  skip verify-harness "--image-only"
+else
+  step verify-harness bash .claude/verify-harness.sh || true
+fi
 
 echo
 echo "== $STACK =="
