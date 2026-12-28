@@ -179,6 +179,7 @@ check "needs.changes.outputs.images != 'false'" "$(yq_ "$WF" 'doc["jobs"]["image
 check ./.github/workflows/image-smoke.yml "$(yq_ "$WF" 'doc["jobs"]["image-smoke"]["uses"]')" "the call job calls image-smoke.yml"
 check "['nextjs', 'vite-react', 'nestjs', 'fastapi']" "$(yq_ "$IWF" 'doc["jobs"]["image"]["strategy"]["matrix"]["stack"]')" "one job per stack"
 check True "$(yq_ "$IWF" '"schedule" in doc[True] and "workflow_call" in doc[True]')" "runs when called and on a schedule"
+# shellcheck disable=SC2016 # reason: the literal $STACK is what the workflow must hold
 check 1 "$(yq_ "$IWF" 'sum(s.get("run") == "bash scripts/deploy-smoke.sh \"$STACK\" --image-only --require-docker" for s in doc["jobs"]["image"]["steps"])')" "CI requires Docker"
 
 echo "deploy-smoke.test.sh: $PASS passed, $FAIL failed"
