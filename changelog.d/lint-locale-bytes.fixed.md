@@ -1,1 +1,0 @@
-- On macOS under a UTF-8 `LANG`, `scripts/lint-skills.sh` no longer stops on a scanned file with an invalid byte, and its tests read lint output as bytes.
