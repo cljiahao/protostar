@@ -241,7 +241,7 @@ if [ "$PART" = manifest ]; then
     [ -f "$bak" ] || stop "$bak is not a regular file"
     [ -r "$bak" ] || stop "$bak cannot be read"
     # A NUL byte is checked outside awk: macOS awk and mawk treat it differently.
-    LC_ALL=C tr -d '\000' <"$bak" | cmp -s - "$bak" || stop "$bak: it is not a JSON object"
+    [ "$(LC_ALL=C tr -d '\000' <"$bak" | wc -c)" -eq "$(wc -c <"$bak")" ] || stop "$bak: it is not a JSON object"
     # Prints the recorded version, then "partial" when the old record is marked so; on a fault prints the reason and fails. Only keys of the outermost object count.
     old=$(LC_ALL=C awk '
       function bad(m) { print m; exit 1 }
