@@ -1,1 +1,0 @@
-- The FastAPI scaffold guide now says to prime the npm cache with `jscpd` once while online, before the first push: on an empty cache the pre-push duplication gate failed with `ENOTCACHED`.

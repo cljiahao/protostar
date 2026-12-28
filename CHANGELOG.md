@@ -10,6 +10,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [9.0.1] — 2026-12-28
+
+### Changed
+- The released-hash list of the harness refresh holds the files seeded by 9.0.0.
+
+### Fixed
+- Recovering `.claude/harness.json` now stops before anything is written when a non-empty `harness.json.bak` is not a JSON object (zero-filled, plain text or an array), instead of recording `0.0.0`.
+- `AGENTS.md` and `CONTRIBUTING.md` now describe this repository's `.claude/CLAUDE.md` and the frontmatter of the agent utility skills.
+- Docs now match 9.0.0: supported versions, test counts, CI job counts, the seeded template skill list, the
+  Stop hook block limit, the mutation gate and full-stack pairing examples, and shipped items in `FUTURE.md`.
+- The FastAPI scaffold guide now says to prime the npm cache with `jscpd` once while online, before the first push: on an empty cache the pre-push duplication gate failed with `ENOTCACHED`.
+- Recovering `.claude/harness.json` from `harness.json.bak` now reads the backup in full or stops before anything is written: a symlinked, unreadable or cut-off backup, and a nested, conflicting or malformed version key, no longer record a wrong version, and a partial mark is kept.
+- `scripts/preflight.sh` now runs the version check (`scripts/check-versions.sh`) and the strict manifest check (`STRICT_DOC_SYNC=1`), so a push CI would refuse for either fails locally first.
+- The plugin checks close four gaps: CI fails a utility skill with any frontmatter line beyond its three keys, an empty description written as `""`, `''`, `null` or `~`, a root `CLAUDE.local.md`, and reads `user-invocable: false` from the frontmatter only.
+- `claude plugin validate . --strict` no longer warns about the `test`, `review` and `cleanup` utility skills: each has frontmatter that hides it from the model and the slash menu. `scripts/preflight.sh` runs the strict command (skipped, and said so, without `claude`), and CI fails a `SKILL.md` with no frontmatter or description.
+- This repository's own `CLAUDE.md` moved to `.claude/CLAUDE.md`, so the strict command passes. CI fails a root `CLAUDE.md`. Scaffolded projects keep theirs.
+
+---
+
 ## [9.0.0] — 2026-12-25
 
 ### Changed
