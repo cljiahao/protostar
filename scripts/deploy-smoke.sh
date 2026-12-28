@@ -73,6 +73,8 @@ failing_line() {
   [[ -n "$l" ]] || l=$(grep -v '^[[:space:]]*$' "$1" 2> /dev/null | tail -n 1 | cut -c1-200)
   printf '%s' "$l"
 }
+# The logs go with the scratch dir, so a failure prints its end here: a CI job has nothing else to diagnose from.
+show_log() { echo "---- $1: end of log ----" >&2; tail -n 30 "$2" >&2; }
 # step <label> <command...> — run in the project; true when it passes
 step() {
   local label="$1"; shift
@@ -80,6 +82,7 @@ step() {
   echo ">> $label: $*" >&2
   if (cd "$P" && "$@") > "$log" 2>&1; then row "$label" PASS; return 0; fi
   row "$label" FAIL "$(failing_line "$log")"
+  show_log "$label" "$log"
   return 1
 }
 skip() { row "$1" SKIP "$2"; }
@@ -164,11 +167,13 @@ serve() {
   local label="$1" image="$2" port_in="$3" path="$4" tries="$5" log="$LOGS/${1// /_}.log" addr="" code=000
   if ! CID=$(docker run -d -p "127.0.0.1::$port_in" "$image" 2> "$log") || [[ -z "$CID" ]]; then
     row "$label" FAIL "$(failing_line "$log")"
+    show_log "$label" "$log"
   else
     addr=$(docker port "$CID" "$port_in/tcp" 2> "$log" | head -n 1)
     if [[ -z "$addr" ]]; then
       docker logs "$CID" >> "$log" 2>&1
       row "$label" FAIL "no published port; $(failing_line "$log")"
+      show_log "$label" "$log"
     else
       for _ in $(seq 1 "$tries"); do
         code=$(curl -s --noproxy '*' --max-time 10 -o "$LOGS/http.body" -w '%{http_code}' "http://$addr$path" 2> /dev/null)
@@ -181,6 +186,7 @@ serve() {
       else
         docker logs "$CID" > "$log" 2>&1
         row "$label" FAIL "GET $path -> ${code:-000}; $(failing_line "$log")"
+        show_log "$label" "$log"
       fi
     fi
   fi

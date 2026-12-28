@@ -113,11 +113,13 @@ smoke STUB_EXITED=dev -- nestjs --image-only --require-docker
 check 1 "$RC" "dev entrypoint misses a binary: exit 1"
 check "PASS FAIL" "$(verdict 'container http') $(verdict 'dev http')" "dev entrypoint misses a binary: only the dev row fails"
 check 1 "$(printf '%s\n' "$OUT" | grep -c '^dev http .*stubtool: not found')" "dev entrypoint misses a binary: the row names it"
+check 1 "$(printf '%s\n' "$OUT" | grep -c '^---- dev http: end of log ----$')" "dev entrypoint misses a binary: the container log is printed"
 
 # ── a build that fails ──
 smoke STUB_PROD_BUILD_FAIL=1 -- nestjs --image-only --require-docker
 check 1 "$RC" "production build fails: exit 1"
 check "FAIL SKIP PASS" "$(verdict 'docker build') $(verdict 'container http') $(verdict 'docker build dev')" "production build fails: red at docker build, dev still tried"
+check 1 "$(printf '%s\n' "$OUT" | grep -c '^ERROR: failed to solve: stub PROD build$')" "production build fails: the build log is printed"
 smoke STUB_DEV_BUILD_FAIL=1 -- nestjs --image-only --require-docker
 check 1 "$RC" "dev build fails: exit 1"
 check "FAIL SKIP" "$(verdict 'docker build dev') $(verdict 'dev http')" "dev build fails: red at docker build dev"
