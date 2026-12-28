@@ -65,7 +65,7 @@ check_and_sort_pnpm() {
 
 # Writes the SBOM of a pnpm project to $1.
 sbom_pnpm() {
-  command -v pnpm > /dev/null 2>&1 || die "pnpm is not installed. Install it (corepack enable), then run this again."
+  command -v pnpm > /dev/null 2>&1 || die "pnpm is not installed. Install it (npm install -g pnpm@<packageManager version>), then run this again."
   command -v node > /dev/null 2>&1 || die "node is not installed. Install Node.js, then run this again."
   if [ ! -f pnpm-lock.yaml ]; then die "pnpm-lock.yaml is missing. Run pnpm install and commit the lockfile: the SBOM is built from it."; fi
   pnpm sbom --sbom-format cyclonedx --lockfile-only > "$tmp/raw.json" 2> "$tmp/err.txt" || die "pnpm sbom failed: $(head -n 3 "$tmp/err.txt" | tr '\n' ' ')Use a pnpm release that has the sbom command (see packageManager in package.json)."
