@@ -910,5 +910,190 @@ for HOST in github-ts github-py azure; do
   check "1 1" "$EC $(said 'no merge base')" "$HOST: missing merge base is an error ($OUT)"
 done
 
+# (j) the security fast lane: a new or changed line needs the label in CI; before a local push a well-formed line passes with a notice.
+day() { date -u -d "$1 days" +%Y-%m-%d 2> /dev/null || date -u -v"$1d" +%Y-%m-%d; }
+FL=.claude/security-fast-lane.txt
+FL_OK="minimatch@11.0.25 GHSA-7r86-cg39-jmmj $(day +7) fix"
+# flmk <name> <base text> <head text>: both texts are printf %b; "-" means no file.
+flmk() {
+  mk "$1"
+  cp "$SEED/check-supply-chain.sh" "$T/$1/scripts/"
+  git -C "$T/$1" add -A && git -C "$T/$1" commit -q -m validator
+  git -C "$T/$1" checkout -q main
+  git -C "$T/$1" merge -q --ff-only feat
+  [ "$2" = - ] || printf '%b' "$2" > "$T/$1/$FL"
+  git -C "$T/$1" add -A && git -C "$T/$1" commit -q --allow-empty -m base2
+  git -C "$T/$1" checkout -q -B feat
+  if [ "$3" = - ]; then
+    [ "$2" = - ] || git -C "$T/$1" rm -q "$FL"
+  else
+    printf '%b' "$3" > "$T/$1/$FL"
+  fi
+  git -C "$T/$1" add -A && git -C "$T/$1" commit -q --allow-empty -m feat
+}
+# flrun <name> <arg> [env assignments...]
+flrun() {
+  local n=$1 a=$2
+  shift 2
+  OUT=$(cd "$T/$n" && env -u CI -u TF_BUILD -u GITHUB_ACTIONS -u GATE_BASE "$@" bash scripts/gate-ratchet.sh "$a" 2>&1); EC=$?
+}
+flsay() { printf '%s\n' "$OUT" | grep -c -F -- "$1"; }
+# florigin <name>: gives the repo a remote-tracking main, so "auto" finds a base.
+florigin() { git -C "$T/$1" update-ref refs/remotes/origin/main main; }
+
+flmk fl_new - "# c\n$FL_OK\n"
+flrun fl_new main
+check "1 1" "$EC $(flsay "WEAKENED $FL")" "fast lane: a new line is a finding against an explicit base ($OUT)"
+florigin fl_new
+flrun fl_new auto
+check "0 1" "$EC $(flsay "NOTE $FL")" "fast lane: a well-formed new line passes before a push, with a notice ($OUT)"
+for v in CI=true TF_BUILD=True GITHUB_ACTIONS=true; do
+  flrun fl_new auto "$v"
+  check 1 "$EC" "fast lane: auto with $v is not a local run ($OUT)"
+done
+# "Local" is what in_ci in lib.sh says it is, as for the rest of the harness.
+for v in CI=false CI=0 CI= UNSET=1; do
+  flrun fl_new auto "$v"
+  check "0 1" "$EC $(flsay "NOTE $FL")" "fast lane: auto with $v is a local run ($OUT)"
+done
+for v in CI=false CI=0 CI= UNSET=1 CI=true TF_BUILD=True GITHUB_ACTIONS=true; do
+  flrun fl_new main "$v"
+  check "1 1" "$EC $(flsay "WEAKENED $FL")" "fast lane: an explicit base with $v is a finding ($OUT)"
+done
+# A lib.sh with no in_ci cannot say the run is local, so the run counts as CI.
+flmk fl_oldlib - "$FL_OK\n"
+florigin fl_oldlib
+printf 'unset -f in_ci\n' >> "$T/fl_oldlib/scripts/lib.sh"
+flrun fl_oldlib auto
+check "1 1" "$EC $(flsay "WEAKENED $FL")" "fast lane: auto with a lib.sh without in_ci is not a local run ($OUT)"
+
+flmk fl_changed "$FL_OK\n" "$FL_OK more words\n"
+flrun fl_changed main
+check "1 1" "$EC $(flsay "WEAKENED $FL")" "fast lane: a changed line is a finding ($OUT)"
+flmk fl_repeated "$FL_OK\n" "$FL_OK\n$FL_OK\n"
+flrun fl_repeated main
+check 1 "$EC" "fast lane: a repeated line is a finding ($OUT)"
+flmk fl_removed "$FL_OK\n# c\n" "# c\n"
+flrun fl_removed main
+check 0 "$EC" "fast lane: removing a line is clean ($OUT)"
+flmk fl_deleted "$FL_OK\n" -
+flrun fl_deleted main
+check 0 "$EC" "fast lane: deleting the file is clean ($OUT)"
+flmk fl_comment - "# only a comment\n\n"
+flrun fl_comment main
+check 0 "$EC" "fast lane: a comments-only new file is clean ($OUT)"
+flmk fl_malformed - "minimatch GHSA-7r86-cg39-jmmj $(day +7) fix\n"
+florigin fl_malformed
+flrun fl_malformed auto
+check "1 1" "$EC $(flsay "WEAKENED $FL")" "fast lane: a malformed line fails before a push ($OUT)"
+flmk fl_expired - "minimatch@11.0.25 GHSA-7r86-cg39-jmmj $(day -1) fix\n"
+florigin fl_expired
+flrun fl_expired auto
+check 1 "$EC" "fast lane: an expired new line fails before a push ($OUT)"
+flmk fl_noval - "$FL_OK\n"
+git -C "$T/fl_noval" rm -q scripts/check-supply-chain.sh
+git -C "$T/fl_noval" commit -q -m no-validator
+florigin fl_noval
+flrun fl_noval auto
+check "1 1" "$EC $(flsay "WEAKENED $FL")" "fast lane: with no validator a new line fails before a push ($OUT)"
+flmk fl_crlf - "$FL_OK\r\n"
+flrun fl_crlf main
+check "1 1" "$EC $(flsay "UNREADABLE $FL")" "fast lane: a CRLF file is unreadable ($OUT)"
+flmk fl_link - -
+printf '%s\n' "$FL_OK" > "$T/fl_link/real.txt"
+ln -s ../real.txt "$T/fl_link/$FL"
+git -C "$T/fl_link" add -A && git -C "$T/fl_link" commit -q -m link
+flrun fl_link main
+check "1 1" "$EC $(flsay "UNREADABLE $FL")" "fast lane: a symlinked file is unreadable ($OUT)"
+
+# Findings name the line in the file itself, not a position among the added lines.
+flmk fl_line "# c\n" "# c\n# d\nminimatch GHSA-7r86-cg39-jmmj $(day +7) fix\n"
+florigin fl_line
+flrun fl_line auto
+check "1 1" "$EC $(flsay "(added lines) line 3 ")" "fast lane: a bad new line is named by its line in the file ($OUT)"
+flrun fl_line main
+check "1 1" "$EC $(flsay "at line 3")" "fast lane: the CI finding names the line ($OUT)"
+flrun fl_crlf main
+check 1 "$(flsay "at line 1")" "fast lane: the CRLF finding names the line ($OUT)"
+
+# The file is project data: no gate list names it, so verify-harness does not hash it and the label can waive its finding.
+flmk fl_guard "# c\n" "# c\n"
+mkdir -p "$T/fl_guard/.claude/hooks"
+for h in "$SEEDT"/.claude/hooks/*.sh; do sed '/^# tc-only: fastapi/,/^# tc-end/d' "$h" > "$T/fl_guard/.claude/hooks/${h##*/}"; done # as a TypeScript scaffold strips them
+cp "$SEEDT/.claude/ci-gates.sh" "$SEEDT/.claude/verify-harness.sh" "$SEEDT/.claude/regen-harness.sh" "$T/fl_guard/.claude/"
+git -C "$T/fl_guard" add -A && git -C "$T/fl_guard" commit -q -m harness
+GL=$(cd "$T/fl_guard" && bash scripts/gate-ratchet.sh --list-guarded HEAD)
+check "1 0" "$(printf '%s\n' "$GL" | grep -c 'protect-files.sh') $(printf '%s\n' "$GL" | grep -c 'security-fast-lane')" "fast lane: the file is not a guarded file ($GL)"
+# protect-files.sh asks a person before an agent edits it.
+OUT=$(cd "$T/fl_guard" && printf '{"tool_input":{"file_path":"%s"}}' "$FL" | CLAUDE_PROJECT_DIR="$T/fl_guard" bash .claude/hooks/protect-files.sh 2>&1); EC=$?
+check "0 1" "$EC $(printf '%s' "$OUT" | grep -c '"permissionDecision":"ask"')" "fast lane: an agent edit asks for approval ($OUT)"
+
+# Through ci-gates.sh: the new line fails without the label and passes with it.
+flmk fl_ci - "# c\n"
+git -C "$T/fl_ci" checkout -q main
+git -C "$T/fl_ci" merge -q --ff-only feat
+cp "$SEEDT/.claude/ci-gates.sh" "$T/fl_ci/.claude/"
+printf 'ratchet|scripts/gate-ratchet.sh|ci-gates.sh ratchet\n' >> "$T/fl_ci/.claude/gates.txt"
+git -C "$T/fl_ci" add -A && git -C "$T/fl_ci" commit -q -m cigates
+florigin fl_ci
+git -C "$T/fl_ci" checkout -q -B feat
+printf '%s\n' "$FL_OK" >> "$T/fl_ci/$FL"
+git -C "$T/fl_ci" add -A && git -C "$T/fl_ci" commit -q -m line
+for labels in "" allow-gate-change; do
+  OUT=$(cd "$T/fl_ci" && env -u CI -u GITHUB_ACTIONS -u TF_BUILD LABELS="$labels" bash .claude/ci-gates.sh ratchet main 2>&1); EC=$?
+  if [ -z "$labels" ]; then check "1 1" "$EC $(flsay "WEAKENED $FL")" "fast lane: CI without the label fails ($OUT)"; else check 0 "$EC" "fast lane: CI with the label passes ($OUT)"; fi
+done
+
+# A real push that adds a valid line: the pre-push ratchet and harness compare both pass, with no bypass.
+flmk fl_push "# c\n" "# c\n"
+cp "$SEEDT/.claude/verify-harness.sh" "$T/fl_push/.claude/"
+printf '{ "seeded_files": {\n    "a": { "origin_hash": "0", "path": "scripts/gate-ratchet.sh" }\n  } }\n' > "$T/fl_push/.claude/harness.json"
+git init -q --bare -b main "$T/fl_push.git"
+git -C "$T/fl_push" add -A && git -C "$T/fl_push" commit -q -m harness
+git -C "$T/fl_push" remote add origin "$T/fl_push.git"
+git -C "$T/fl_push" push -q origin HEAD:main 2> /dev/null
+git -C "$T/fl_push" fetch -q origin
+printf '%s\n' "$FL_OK" >> "$T/fl_push/$FL"
+git -C "$T/fl_push" add -A && git -C "$T/fl_push" commit -q -m line
+printf '#!/bin/sh\nexec </dev/null\nbash scripts/gate-ratchet.sh auto && bash .claude/verify-harness.sh --base auto\n' > "$T/fl_push/.git/hooks/pre-push"
+chmod +x "$T/fl_push/.git/hooks/pre-push"
+OUT=$(cd "$T/fl_push" && env -u CI -u GITHUB_ACTIONS -u TF_BUILD GIT_CONFIG_GLOBAL=/dev/null git -c core.hooksPath=.git/hooks push origin feat 2>&1); EC=$?
+check "0 1 1" "$EC $(flsay "NOTE $FL") $(flsay "harness matches the base commit")" "fast lane: a real push with a valid line passes the pre-push hooks ($OUT)"
+
+# The gate reads the checked-out file, the ratchet the committed blob: only bytes that no conversion can turn into another line pass.
+flbytes() {
+  local n=$1 text=$2 label=$3 a
+  flmk "$n" - "$text"
+  florigin "$n"
+  for a in main auto; do
+    flrun "$n" "$a"
+    check "1 1 1" "$EC $(flsay "UNREADABLE $FL") $(flsay "at line 2")" "fast lane: $label is unreadable with $a ($OUT)"
+  done
+}
+flbytes fl_u2028 "# c\n# n\xe2\x80\xa8$FL_OK\n" "U+2028 in a comment"
+flbytes fl_utf8 "# c\n$FL_OK caf\xc3\xa9\n" "a non-ASCII character in a reason"
+flbytes fl_ctl "# c\n# a\x0cb\n" "a control character"
+# flattr <name> <attribute> <head text>: commits the file, then a .gitattributes line for it.
+flattr() {
+  flmk "$1" - "$3"
+  printf '%s %s\n' "$FL" "$2" > "$T/$1/.gitattributes"
+  git -C "$T/$1" add -A && git -C "$T/$1" commit -q -m attr
+  florigin "$1"
+}
+flattr fl_wte working-tree-encoding=ISO-8859-1 "# only a comment\n"
+for a in main auto; do
+  flrun fl_wte "$a"
+  check "1 1" "$EC $(flsay "UNREADABLE $FL")" "fast lane: a working-tree-encoding on the file is unreadable with $a ($OUT)"
+done
+flattr fl_wteoff -working-tree-encoding "# only a comment\n"
+flrun fl_wteoff main
+check 0 "$EC" "fast lane: an unset working-tree-encoding is clean ($OUT)"
+flattr fl_wtenofile working-tree-encoding=ISO-8859-1 -
+flrun fl_wtenofile main
+check 0 "$EC" "fast lane: the attribute with no file is clean ($OUT)"
+flmk fl_tab - "# a\ttab ~ !\n"
+flrun fl_tab main
+check 0 "$EC" "fast lane: tab and printable ASCII in a comment are clean ($OUT)"
+
 echo "gate-ratchet.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

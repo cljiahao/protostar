@@ -2,11 +2,12 @@
 # Supply-chain gate. Runs in CI only (bash .claude/ci-gates.sh supplychain); no lefthook stage runs it.
 # Reads config and lockfiles only: no network, no .env. Usage: bash scripts/check-supply-chain.sh
 # Standard: lockfile packages come from the public registry (or a host in .claude/registry-hosts.txt); pnpm minimumReleaseAge is set to at least a day;
-# minimumReleaseAgeExclude is an allow-list of plain package names that .claude/release-age-exclude.txt lists; install scripts stay off unless allowBuilds lists the package;
+# minimumReleaseAgeExclude is an allow-list: plain package names that .claude/release-age-exclude.txt lists, or one exact version with a dated security line in .claude/security-fast-lane.txt; install scripts stay off unless allowBuilds lists the package;
 # CI installs are frozen; requirements.txt is pinned and hashed; a uv.lock lists what pyproject.toml declares; every Dependabot entry has a cooldown of at least 7 days.
 # Install commands checked: pnpm install, pip/uv pip install -r requirements.txt, uv sync. npm and yarn installs are not checked; the project uses pnpm.
 # Fails closed with one line on a CRLF pnpm-workspace.yaml, an exclude list or deprecated: value it cannot read, and any lockfile line naming another host. It reads the forms pnpm writes and a formatter keeps: plain or quoted top-level keys, no YAML escapes, complex keys or merge keys.
 # Will not catch: an install in a script file, Makefile or shell wrapper that a CI file only calls; npm and yarn installs (the project uses pnpm).
+# Will not catch in the fast lane (the check is offline and looks no advisory up): an advisory id that is real but unrelated or does not affect the project; a malicious release that looks like a fix; a project whose CI does not run ci-gates.sh, where the pull request review is the only control.
 set -uo pipefail
 
 bad_count=0
@@ -70,7 +71,7 @@ exclude_scan() {
       e = unq(trim(e))
       if (e ~ /[*?]/) { print "X\tthe entry \"" e "\" is a wildcard or pattern, which switches the cooldown off broadly"; return }
       if (e !~ re) { print "X\tthe entry \"" e "\" is not one exact package name (a scoped name or name@<exact version>, no range)"; return }
-      print "E\t" e
+      print "E\t" e "\t" NR
     }
     { sub(/\r$/, "") }
     /^[ \t]*(#.*)?$/ { next }
@@ -118,7 +119,64 @@ exclude_elsewhere() {
   if [ -f .npmrc ] && awk '$0 !~ /^[ \t]*[#;]/ && tolower($0) ~ /minimum[-_]?release[-_]?age[-_]?exclude/ { hit = 1 } END { exit !hit }' .npmrc; then echo .npmrc; fi
 }
 
-# minimumReleaseAgeExclude skips the cooldown for the listed packages. Every entry in pnpm-workspace.yaml must be one exact name that .claude/release-age-exclude.txt lists. A fresh scaffold lists none, so any entry is refused there; the adopt step records the entries a project already had.
+# The security fast lane: one line per exact version that may skip the wait until its expiry date.
+fast_lane=.claude/security-fast-lane.txt
+fast_lane_days=14
+fast_lane_form="<name>@<MAJOR.MINOR.PATCH> <GHSA-...|CVE-YYYY-N> <YYYY-MM-DD expiry> <reason>"
+fast_lane_spec_re='^(@[^@]+/)?[^@]+@[0-9]+[.][0-9]+[.][0-9]+$'
+fast_lane_re='^((@[A-Za-z0-9][A-Za-z0-9._~-]*/)?[A-Za-z0-9][A-Za-z0-9._~-]*@[0-9]+[.][0-9]+[.][0-9]+)[[:blank:]]+(GHSA(-[0-9a-z]{4}){3}|CVE-[0-9]{4}-[0-9]{4,})[[:blank:]]+([0-9]{4}-[0-9]{2}-[0-9]{2})[[:blank:]]+[^[:blank:]]'
+
+# real_date <YYYY-MM-DD>: true for a day the calendar has.
+real_date() {
+  local y md m d dim
+  y=${1%%-*} md=${1#*-}
+  m=$((10#${md%%-*})) d=$((10#${md#*-}))
+  case $m in
+    1 | 3 | 5 | 7 | 8 | 10 | 12) dim=31 ;;
+    4 | 6 | 9 | 11) dim=30 ;;
+    2) dim=28
+      if [ $((10#$y % 4)) -eq 0 ] && { [ $((10#$y % 100)) -ne 0 ] || [ $((10#$y % 400)) -eq 0 ]; }; then dim=29; fi ;;
+    *) dim=0 ;;
+  esac
+  [ "$d" -ge 1 ] && [ "$d" -le "$dim" ]
+}
+
+# fast_lane_read <file> <name in messages>: refuses every line that is not the one accepted form, and leaves in fl_entries one "line<TAB>name@version" row per good line.
+fast_lane_read() {
+  local f=$1 name=$2 n=0 line spec expiry today latest crline other
+  local LC_ALL=C
+  fl_entries=""
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then return 0; fi
+  if [ -L "$f" ]; then bad "$name is a symlink, which the check does not follow. Replace it with a regular file."; return 0; fi
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then bad "$name is not a readable file. Restore it from the scaffold as a regular file."; return 0; fi
+  if ! tr -d '\000' < "$f" | cmp -s - "$f"; then bad "$name holds a NUL byte or cannot be read. Rewrite it as plain text."; return 0; fi
+  crline=$(awk '/\r/ { print NR; exit }' "$f")
+  if [ -n "$crline" ]; then bad "$name line $crline has a CRLF line ending, which the check cannot read. Convert the file to LF (dos2unix $name)."; return 0; fi
+  other=$(LC_ALL=C awk '/[^\t -~]/ { print NR; exit }' "$f")
+  if [ -n "$other" ]; then bad "$name line $other holds a byte that is not printable ASCII or tab. Write the file as plain ASCII."; return 0; fi
+  today=$(date -u +%Y-%m-%d)
+  latest=$(date -u -d "+$fast_lane_days days" +%Y-%m-%d 2> /dev/null || date -u -v"+${fast_lane_days}d" +%Y-%m-%d) || { bad "$name: cannot compute the latest expiry date. Run the check where date can add days."; return 0; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line=${line#"${line%%[![:space:]]*}"}
+    case "$line" in '' | '#'*) continue ;; esac
+    if ! [[ $line =~ $fast_lane_re ]]; then bad "$name line $n is not '$fast_lane_form'. Fix the line or remove it."; continue; fi
+    spec=${BASH_REMATCH[1]} expiry=${BASH_REMATCH[5]}
+    if ! real_date "$expiry"; then bad "$name line $n: $expiry is not a calendar date. Fix the date."; continue; fi
+    if [[ ! "$today" < "$expiry" ]]; then bad "$name line $n: $spec expired on $expiry. Remove the line and its minimumReleaseAgeExclude entry, or have a person review it again with a new date."; continue; fi
+    if [[ "$expiry" > "$latest" ]]; then bad "$name line $n: $expiry is more than $fast_lane_days days ahead. Use $latest or earlier."; continue; fi
+    case "$NL$fl_entries" in *"$tab$spec$NL"*) bad "$name line $n: $spec already has a line. Keep one line per version."; continue ;; esac
+    fl_entries="$fl_entries$n$tab$spec$NL"
+  done < "$f"
+}
+
+# fast_lane_names <file>: the first word of each line that is not a comment, whether or not the line is valid.
+fast_lane_names() {
+  [ -f "$1" ] || return 0
+  tr -d '\r\000' < "$1" | awk '$1 != "" && $1 !~ /^#/ { print $1 }'
+}
+
+# minimumReleaseAgeExclude skips the cooldown for the listed packages. Every entry in pnpm-workspace.yaml must be one exact name that .claude/release-age-exclude.txt lists (what a project had at adoption) or one name@version with a valid line in .claude/security-fast-lane.txt. A fresh scaffold lists none, so any entry is refused there.
 release_age_exclude() {
   local ws=$1 list=.claude/release-age-exclude.txt scan allowed kind val where
   for where in $(exclude_elsewhere); do
@@ -132,20 +190,42 @@ release_age_exclude() {
       allowed=""
       ;;
   esac
-  while IFS="$tab" read -r kind val; do
+  local entries="" n spec other base fix
+  fast_lane_read "$fast_lane" "$fast_lane"
+  while IFS="$tab" read -r kind val nr; do
     case "$kind" in
       X) bad "$ws: $val. Use one exact package name per entry, or remove the setting and wait out the release age." ;;
       E)
-        if [ ! -f "$list" ]; then
-          bad "$ws lists '$val' in minimumReleaseAgeExclude but $list is missing. Restore it from the scaffold; an entry runs only when that file lists it."
-        elif [ "$(printf '%s\n' "$allowed" | grep -cxF -- "$val")" -eq 0 ]; then
-          bad "$ws lists '$val' in minimumReleaseAgeExclude, which skips the release-age wait for it and is not in $list. Remove the entry and wait out the release age, or pin an older release."
+        entries="$entries$val$NL"
+        case "$NL$fl_entries" in *"$tab$val$NL"*) continue ;; esac
+        if [ -f "$list" ] && [ "$(printf '%s\n' "$allowed" | grep -cxF -- "$val")" -ne 0 ]; then continue; fi
+        base=${val%@*} other=""
+        while IFS="$tab" read -r n spec; do
+          if [ -n "$base" ] && [ "${spec%@*}" = "$base" ]; then other=" $fast_lane line $n names $spec, which is another version."; fi
+        done <<FL_OTHER
+$fl_entries
+FL_OTHER
+        other="$other The entry is at $ws line $nr."
+        [ -f "$list" ] || other="$other $list is missing: restore it from the scaffold."
+        if [[ $val =~ $fast_lane_spec_re ]]; then
+          fix=", or, for a security fix only, have a person add '$val <advisory id> <expiry> <reason>' to $fast_lane."
+        else
+          fix=". The fast lane takes MAJOR.MINOR.PATCH only (no prerelease or build suffix), so it cannot take this entry."
         fi
+        bad "$ws lists '$val' in minimumReleaseAgeExclude, which skips the release-age wait for it, and neither $list nor a valid line in $fast_lane names it.$other Remove the entry and wait out the release age$fix"
         ;;
     esac
   done <<EOF
 $scan
 EOF
+  while IFS="$tab" read -r n spec; do
+    [ -n "$spec" ] || continue
+    if [ "$(printf '%s' "$entries" | grep -cxF -- "$spec")" -eq 0 ]; then
+      echo "check-supply-chain: NOTE $fast_lane line $n: $spec has no minimumReleaseAgeExclude entry; remove the line."
+    fi
+  done <<FL_LEFT
+$fl_entries
+FL_LEFT
 }
 
 pnpm_settings() {
@@ -435,9 +515,17 @@ list_excludes() {
     rc=1
   elif [ -f "$ws" ]; then
     scan=$(ws_lines "$ws" | exclude_scan)
-    while IFS="$tab" read -r kind val; do
+    # A dated entry must never be recorded: the recorded list has no expiry.
+    local dated=""
+    if [ -L "$fast_lane" ] || { [ -e "$fast_lane" ] && { [ ! -f "$fast_lane" ] || [ ! -r "$fast_lane" ]; }; }; then
+      echo "check-supply-chain: $fast_lane is not a readable regular file; fix it first" >&2
+      rc=1
+    else
+      dated=$(fast_lane_names "$fast_lane")
+    fi
+    while IFS="$tab" read -r kind val nr; do
       case "$kind" in
-        E) out="$out$val$NL" ;;
+        E) [ "$(printf '%s\n' "$dated" | grep -cxF -- "$val")" -ne 0 ] || out="$out$val$NL" ;;
         X) echo "check-supply-chain: $ws: $val" >&2; rc=1 ;;
       esac
     done <<EOF
@@ -451,6 +539,14 @@ EOF
 if [ "${1-}" = --list-excludes ]; then
   list_excludes
   exit $?
+fi
+
+# --check-fast-lane <file> <name in messages>: judges the lines alone, for the ratchet's run before a push.
+if [ "${1-}" = --check-fast-lane ]; then
+  fast_lane_read "${2:?}" "${3:?}"
+  [ "$bad_count" -eq 0 ] || exit 1
+  echo "check-supply-chain: fast-lane lines ok"
+  exit 0
 fi
 
 pnpm_settings

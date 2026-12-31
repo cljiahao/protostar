@@ -16,6 +16,9 @@ declare -F check >/dev/null || { echo "supply-chain.test.sh: scripts/assert-lib.
 has() { # has <needle> <haystack> <description>
   if [[ "$2" == *"$1"* ]]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: $3 — [$1] not in [$2]"; fi
 }
+lacks() { # lacks <needle> <haystack> <description>
+  case "$2" in *"$1"*) FAIL=$((FAIL + 1)); echo "FAIL: $3 — [$1] is in [$2]" ;; *) PASS=$((PASS + 1)) ;; esac
+}
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/sct.XXXXXX") || exit 2
 trap 'rm -rf "$T"' EXIT
@@ -1251,5 +1254,135 @@ has '"uvicorn"' "$OUT" "uv.lock: the failure names the missing extra package"
 uvlock 1 "$PP_FAST" "$LOCK_HEAD$EARLY" "cut before the project's entry, which sorts after the packages kept"
 uvlock 0 "$PP_DEPS" "$(printf '%s' "$LOCK_HEAD$LOCK_DEP$LOCK_ROOT" | sed 's/$/\r/')" "control: CRLF line endings"
 
+# ── security fast lane: .claude/security-fast-lane.txt ────────────────────────
+# A dated line lets one exact version skip the release-age wait. Everything else fails closed.
+day() { date -u -d "$1 days" +%Y-%m-%d 2> /dev/null || date -u -v"$1d" +%Y-%m-%d; }
+FL=.claude/security-fast-lane.txt
+GID=GHSA-7r86-cg39-jmmj
+IN7=$(day +7)
+TODAY=$(day +0)
+TOMORROW=$(day +1)
+IN14=$(day +14)
+IN15=$(day +15)
+YESTERDAY=$(day -1)
+# fl <dir-name> <exclude entries, space separated or ''> <fast-lane file text as printf %b>
+fl() {
+  sc_pnpm "$1"
+  local e
+  if [ -n "$2" ]; then
+    printf 'minimumReleaseAgeExclude:\n' >> "$D/pnpm-workspace.yaml"
+    for e in $2; do printf '  - "%s"\n' "$e" >> "$D/pnpm-workspace.yaml"; done
+  fi
+  printf '%b' "$3" > "$D/$FL"
+}
+# fp <expected exit> <label> [needle...]: runs the gate in D.
+fp() {
+  local ec=$1 label=$2 n
+  shift 2
+  run "$D" check-supply-chain.sh
+  check "$ec" "$EC" "$label ($OUT)"
+  for n in "$@"; do has "$n" "$OUT" "$label: message"; done
+}
+ok_line="minimatch@11.0.25 $GID $IN7 fixes a ReDoS in the version we use"
+
+fl fl-good "minimatch@11.0.25" "# comment\n\n$ok_line\n"
+fp 0 "fast lane: an exclude entry with a valid line passes"
+fl fl-cve "minimatch@11.0.25" "minimatch@11.0.25 CVE-2027-12345 $IN7 fix\n"
+fp 0 "fast lane: a CVE id passes"
+fl fl-scoped "@scope/pkg@1.2.3" "@scope/pkg@1.2.3 $GID $IN7 fix\n"
+fp 0 "fast lane: a scoped name passes"
+fl fl-leftover "" "$ok_line\n"
+fp 0 "fast lane: a line whose exclude entry is gone passes with a notice" "$FL line 1" "remove the line"
+sc_pnpm fl-old
+printf 'some-pkg\n' > "$D/.claude/release-age-exclude.txt"
+printf 'minimumReleaseAgeExclude:\n  - some-pkg\n' >> "$D/pnpm-workspace.yaml"
+fp 0 "fast lane: an adoption entry needs no fast-lane line"
+fl fl-empty "" ""
+fp 0 "fast lane: an empty file passes"
+fl fl-comments "" "# only comments\n"
+fp 0 "fast lane: a comments-only file passes"
+sc_pnpm fl-missing
+fp 0 "fast lane: an older project without the file passes"
+
+fl fl-noline "minimatch@11.0.25" "# none\n"
+fp 1 "fast lane: an exclude entry with no line fails" "minimatch@11.0.25" "$FL"
+n=0
+# badline <label> <line> [exclude entry]: the line is refused by file and line number.
+badline() {
+  n=$((n + 1))
+  fl "fl-bad$n" "${3:-}" "# header\n$2\n"
+  fp 1 "fast lane: $1" "$FL line 2"
+}
+badline "no version" "minimatch $GID $IN7 fix"
+badline "a range" "minimatch@^11.0.0 $GID $IN7 fix"
+badline "two versions" "minimatch@11.0.25||11.0.26 $GID $IN7 fix"
+badline "a tag" "minimatch@latest $GID $IN7 fix"
+badline "a wildcard" "minimatch@11.0.x $GID $IN7 fix"
+badline "a pattern" "@scope/*@1.2.3 $GID $IN7 fix"
+badline "a prerelease" "minimatch@11.0.25-rc.1 $GID $IN7 fix"
+badline "no advisory id" "minimatch@11.0.25 $IN7 fix"
+badline "a short GHSA id" "minimatch@11.0.25 GHSA-1 $IN7 fix"
+badline "another id scheme" "minimatch@11.0.25 PYSEC-2027-1 $IN7 fix"
+badline "a CVE id with no number" "minimatch@11.0.25 CVE-2027 $IN7 fix"
+badline "no date" "minimatch@11.0.25 $GID fix"
+badline "a malformed date" "minimatch@11.0.25 $GID 2027-1-5 fix"
+badline "no reason" "minimatch@11.0.25 $GID $IN7"
+badline "an impossible date" "minimatch@11.0.25 $GID 2027-02-30 fix"
+badline "an expired date" "minimatch@11.0.25 $GID $YESTERDAY fix"
+badline "expiry today" "minimatch@11.0.25 $GID $TODAY fix"
+badline "expiry 15 days ahead" "minimatch@11.0.25 $GID $IN15 fix"
+badline "an expired line with its entry" "minimatch@11.0.25 $GID $YESTERDAY fix" "minimatch@11.0.25"
+fl fl-tomorrow "minimatch@11.0.25" "minimatch@11.0.25 $GID $TOMORROW fix\n"
+fp 0 "fast lane: expiry tomorrow passes"
+fl fl-14 "minimatch@11.0.25" "minimatch@11.0.25 $GID $IN14 fix\n"
+fp 0 "fast lane: expiry 14 days ahead passes"
+fl fl-dup "minimatch@11.0.25" "$ok_line\n$ok_line\n"
+fp 1 "fast lane: two lines for one version fail" "$FL line 2" "already"
+fl fl-otherver "minimatch@11.0.26" "$ok_line\n"
+fp 1 "fast lane: a line for another version does not cover the entry" "minimatch@11.0.26" "$FL line 1" "11.0.25"
+has "pnpm-workspace.yaml line $(grep -n -- '- .*minimatch@11.0.26' "$D/pnpm-workspace.yaml" | cut -d: -f1)" "$OUT" "fast lane: names the workspace line of the refused entry"
+fl fl-bare "minimatch" "$ok_line\n"
+fp 1 "fast lane: a line does not cover a bare name entry" "minimatch"
+has "takes MAJOR.MINOR.PATCH only" "$OUT" "fast lane: a bare name is told the fast lane cannot take it"
+lacks "<advisory id>" "$OUT" "fast lane: a bare name is not offered a line that would be refused"
+for v in minimatch@11.0.26-beta.1 minimatch@11.0.26+build.5; do
+  fl "fl-suffix-${v##*.}" "$v" ""
+  fp 1 "fast lane: $v cannot use the fast lane" "takes MAJOR.MINOR.PATCH only"
+  lacks "<advisory id>" "$OUT" "fast lane: $v is not offered a line that would be refused"
+done
+fl fl-crlf "minimatch@11.0.25" "$ok_line\r\n"
+fp 1 "fast lane: a CRLF file fails" "$FL line 1" "CRLF"
+fl fl-nul "minimatch@11.0.25" "$ok_line\0000\n"
+fp 1 "fast lane: a NUL byte fails" "$FL"
+printf '%s\n' "$ok_line" > "$T/real-lane.txt"
+fl fl-link "minimatch@11.0.25" ""
+ln -sf "$T/real-lane.txt" "$D/$FL"
+fp 1 "fast lane: a symlinked file fails" "$FL" "symlink"
+sc_pnpm fl-dir
+mkdir "$D/$FL"
+fp 1 "fast lane: a directory in place of the file fails" "$FL"
+if [ "$(id -u)" -ne 0 ]; then
+  fl fl-unread "minimatch@11.0.25" "$ok_line\n"
+  chmod 000 "$D/$FL"
+  fp 1 "fast lane: an unreadable file fails" "$FL"
+  chmod 644 "$D/$FL"
+fi
+# The adopt and refresh steps record the entries a project already had for good; a dated entry must never be recorded.
+fl fl-list "minimatch@11.0.25 some-pkg" "$ok_line\n"
+run "$D" check-supply-chain.sh --list-excludes
+check "0 some-pkg" "$EC $OUT" "fast lane: --list-excludes leaves a dated entry out"
+fl fl-listbad "minimatch@11.0.25 some-pkg" "minimatch@11.0.25 nonsense\r\n"
+run "$D" check-supply-chain.sh --list-excludes
+check "0 some-pkg" "$EC $OUT" "fast lane: --list-excludes leaves out an entry that any line names"
+check 0 "$(grep -cvE '^[[:space:]]*(#|$)' "$SH/template/$FL")" "fast lane: the seeded file holds comments only"
+
+# The gate and the ratchet's local check agree: the file is printable ASCII, tab and LF.
+for bytes in '# c\n# n\xe2\x80\xa8x\n' '# c\nminimatch@11.0.25 '"$GID $IN7"' caf\xc3\xa9\n' '# c\n# a\x0cb\n'; do
+  fl fl-bytes "" "$bytes"
+  fp 1 "fast lane: a byte outside printable ASCII is refused ($bytes)" "$FL line 2" "ASCII"
+  run "$D" check-supply-chain.sh --check-fast-lane "$FL" "$FL"
+  check 1 "$EC" "fast lane: --check-fast-lane refuses it too ($bytes)"
+  rm -rf "$D"
+done
 echo "supply-chain.test: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]
