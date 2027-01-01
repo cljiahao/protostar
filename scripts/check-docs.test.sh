@@ -653,6 +653,7 @@ else
 fi
 # any platform: a drive-letter argument goes through cygpath, faked here
 mkdir -p "$T/fake-cygpath"
+# shellcheck disable=SC2016 # $FAKE_CYGPATH_OUT is literal text of the fake script
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$FAKE_CYGPATH_OUT"\n' > "$T/fake-cygpath/cygpath"
 chmod +x "$T/fake-cygpath/cygpath"
 OUT=$(cd "$d" && FAKE_CYGPATH_OUT="$d/README.md" PATH="$T/fake-cygpath:$PATH" bash scripts/check-docs.sh C:/anywhere/README.md 2>&1)
