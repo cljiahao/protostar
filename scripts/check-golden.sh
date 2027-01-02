@@ -15,6 +15,8 @@
 #   --tree does not, because its tree is the generated project.
 #   --tree DIR (one COMBO) compares a generated project against the expected tree instead:
 #   golden paths must exist in DIR (MISSING) and match (MISMATCH); extra files are ignored.
+#   The expected side of a template file with `# tc-only:` blocks is resolved for the stack, as tc-copy.sh
+#   writes it; the golden hashes stay those of the unresolved template.
 #   Files must match byte for byte, apart from a trailing-newline difference, and:
 #   - a placeholder (PROJECT_NAME_PLACEHOLDER, [Project Name], __TC_<NAME>__) matches any
 #     text on one line; AGENTS.md may carry appended text; package.json may carry added deps;
@@ -212,9 +214,23 @@ excepted() {
   return 1
 }
 
-# compare_tree <combo> <expected-tree> <generated-tree> — prints MISSING/MISMATCH lines.
+# resolve_expected <stack> <expected-tree> <out> — writes into <out> every expected file that holds
+# tc-only marker lines, as the stack receives it (the same rule and script tc-copy.sh uses).
+resolve_expected() {
+  local f rel
+  mkdir -p "$3" || return 1
+  grep -rlE '^[[:space:]]*#[[:space:]]*tc-(only|end)' "$2" > "$3.list"
+  [[ $? -le 1 ]] || return 1
+  while IFS= read -r f; do
+    rel="${f#"$2"/}"
+    mkdir -p "$(dirname "$3/$rel")" || return 1
+    bash "$REPO_ROOT/skills/scaffold/shared/strip-stack-blocks.sh" "$1" "$f" > "$3/$rel" || return 1
+  done < "$3.list"
+}
+
+# compare_tree <combo> <expected-tree> <generated-tree> <resolved-tree> — prints MISSING/MISMATCH lines.
 compare_tree() {
-  python3 - "$1" "$2" "$3" "$GOLDEN_DIR/formatter-owned.txt" "$T/golden/$1.sha256" "$GOLDEN_DIR/user-edited.txt" <<'PY'
+  python3 - "$1" "$2" "$3" "$GOLDEN_DIR/formatter-owned.txt" "$T/golden/$1.sha256" "$GOLDEN_DIR/user-edited.txt" "$4" <<'PY'
 import hashlib, json, os, re, subprocess, sys, traceback
 
 
@@ -226,7 +242,7 @@ def crash(kind, value, tb):
 # Exit 1 means differences were reported; any other nonzero exit is a crash and never an OK.
 sys.excepthook = crash
 
-combo, want, got, owned_file, golden_file, edited_file = sys.argv[1:]
+combo, want, got, owned_file, golden_file, edited_file, resolved = sys.argv[1:]
 
 
 def user_edited():
@@ -368,7 +384,9 @@ for rel, sha in sorted(golden.items()):
         continue
     if not os.path.isfile(full) or rel in EDITED:
         continue
-    a, b = open(full, "rb").read(), open(other, "rb").read()
+    stripped = os.path.join(resolved, rel)
+    a = open(stripped if os.path.isfile(stripped) else full, "rb").read()
+    b = open(other, "rb").read()
     if a.rstrip(b"\n") == b.rstrip(b"\n"):
         continue
     tool = formatter_for(rel)
@@ -435,7 +453,8 @@ for combo in "${COMBOS[@]}"; do
   fi
   if [[ -n "$TREE" ]]; then
     bad=0
-    report=$(compare_tree "$combo" "$T/tree-$stack-$ci" "$TREE")
+    if ! resolve_expected "$stack" "$T/tree-$stack-$ci" "$T/resolved-$combo"; then echo "check-golden: could not resolve the tc-only blocks for $combo" >&2; fail=1; continue; fi
+    report=$(compare_tree "$combo" "$T/tree-$stack-$ci" "$TREE" "$T/resolved-$combo")
     rc=$?
     # A path listed in exceptions.txt is dropped from the report. Exit 0 and exit 1 (differences
     # reported) are the only valid results: any other exit is a crash and fails, whatever was printed
