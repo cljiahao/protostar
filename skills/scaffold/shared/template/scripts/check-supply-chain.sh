@@ -3,12 +3,12 @@
 # Reads config and lockfiles only: no network, no .env. Usage: bash scripts/check-supply-chain.sh
 # Standard: lockfile packages come from the public registry (or a host in .claude/registry-hosts.txt); pnpm minimumReleaseAge is set to at least a day;
 # minimumReleaseAgeExclude is an allow-list: plain package names that .claude/release-age-exclude.txt lists, or one exact version with a dated security line in .claude/security-fast-lane.txt; install scripts stay off unless allowBuilds lists the package;
-# no trustLockfile or minimumReleaseAgeStrict: false, and no pnpm_config_ variable, --config flag, `pnpm config set` or pnpmfile in this run, a CI file, a Dockerfile, package.json, a lefthook file or .claude/settings.json weakens that wait;
+# no trustLockfile or minimumReleaseAgeStrict: false, and no pnpm_config_ variable, --config or other flag, `pnpm config` write, --env-file or pnpmfile setting in this run, a CI file, a Dockerfile, package.json, a lefthook file, .claude/settings.json or a pnpmfile weakens that wait;
 # CI installs are frozen; requirements.txt is pinned and hashed; a uv.lock lists what pyproject.toml declares; every Dependabot entry has a cooldown of at least 7 days.
 # Install commands checked: pnpm install, pip/uv pip install -r requirements.txt, uv sync. npm and yarn installs are not checked; the project uses pnpm.
 # Fails closed with one line on a CRLF pnpm-workspace.yaml, an exclude list or deprecated: value it cannot read, and any lockfile line naming another host. It reads the forms pnpm writes and a formatter keeps: plain or quoted top-level keys, no YAML escapes, complex keys or merge keys.
 # Will not catch: an install in a script file, Makefile or shell wrapper that a CI file only calls; npm and yarn installs (the project uses pnpm).
-# Will not catch: a setting made only in a developer's shell or global pnpm config, on a CI settings page or in a file the gate does not read (a script file, Makefile, Compose or devcontainer file, XDG_CONFIG_HOME pointing at a committed config.yaml), a name put together at run time or written with escapes, and a pnpmfile from configDependencies or the pnpmfile setting.
+# Will not catch: a setting made only in a developer's shell or global pnpm config, on a CI settings page or in a file the gate does not read (a script file, Makefile, Compose, devcontainer or env file, XDG_CONFIG_HOME pointing at a committed config.yaml); a step that rewrites pnpm-workspace.yaml at run time; a name put together at run time, written with escapes or a command split over lines without a backslash; a pnpmfile from configDependencies.
 # Will not catch in the fast lane (the check is offline and looks no advisory up): an advisory id that is real but unrelated or does not affect the project; a malicious release that looks like a fix; a project whose CI does not run ci-gates.sh, where the pull request review is the only control.
 set -uo pipefail
 
@@ -230,7 +230,7 @@ $fl_entries
 FL_LEFT
 }
 
-# Settings that override or switch off the wait can reach pnpm without a change to pnpm-workspace.yaml: PNPM_CONFIG_<KEY> or pnpm_config_<key> variables, --config.<key> and --trust-lockfile flags, `pnpm config set`, a pnpmfile and a redirected workspace folder. One rule covers them: a name is compared with its case, "-" and "_" removed, and every place it is set must hold a value that cannot shorten the wait. npm_config_ settings are ignored by pnpm, the workspace folder apart.
+# Settings that override or switch off the wait can reach pnpm without a change to pnpm-workspace.yaml: PNPM_CONFIG_<KEY> or pnpm_config_<key> variables, --config.<key> and other flags, `pnpm config set` and `delete`, a pnpmfile, --env-file and a redirected or ignored workspace file. One rule covers them: a name is compared with its case, "-" and "_" removed, and every place it is set must hold a value that cannot shorten the wait. npm_config_ settings are ignored by pnpm, the workspace folder apart.
 # env_setting_ok <name> <value> <minutes the wait must keep>: true only for a value that cannot shorten the wait. An empty value is unset to pnpm.
 env_setting_ok() {
   local v=$2
@@ -248,9 +248,11 @@ env_setting_ok() {
   esac
 }
 
-# env_mentions <file> <any>: "line<TAB>name<TAB>value" for each place outside a comment line that sets one of those names. A value that cannot be read in place (none follows, it is on the next line, or text is glued to it) is "?", which env_setting_ok refuses. A bare name counts only where a value is assigned to it, so prose passes. With <any> = 1 every mention is "?".
+# env_mentions <file> <any>: "line<TAB>name<TAB>value" for each place that sets one of those names, outside comments and step titles. A value that cannot be read in place (none follows, it is on the next line, or text is glued to it) is "?", which env_setting_ok refuses. A bare name counts where a value is assigned to it, so prose passes; each pnpm command is also read as a whole, so options may stand anywhere in it. With <any> = 1 every mention of a wait setting is "?".
 env_mentions() {
   awk -v sq="'" -v any="$2" '
+    function out(name, v) { print start "\t" name "\t" v }
+    function norm(s) { s = tolower(s); gsub(/[-_]/, "", s); return s }
     function value(t, spaced,   c, j, v, rest) {
       if (t ~ /^[ \t]*[=:]/) {
         c = t; sub(/^[ \t]*/, "", c); c = substr(c, 1, 1)
@@ -271,28 +273,91 @@ env_mentions() {
       if (rest == "" || rest ~ /^[ \t,;&|}]/ || rest ~ ("^[\"" sq "]([] \t,;&|}]|$)")) return v
       return "?"
     }
-    { sub(/\r$/, "") }
-    /^[ \t]*(#|\/\/|\*)/ { next }
-    {
-      low = tolower($0); from = 1
-      while (match(substr(low, from), /minimum[-_]?release[-_]?age([-_]?(exclude|strict))?|trust[-_]?lockfile|workspace[-_]?dir/)) {
+    # A trailing comment is cut only when it holds no quote, so that a "#" inside a string that closes later on the line never hides what follows it.
+    function uncomment(s,   i, c, q, rest) {
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") { i++; continue }
+        if (q != "") { if (c == q) q = ""; continue }
+        if (c == sq && substr(s, i - 1, 3) ~ ("^[A-Za-z]" sq "[A-Za-z]")) continue
+        if (c == "\"" || c == sq) { q = c; continue }
+        if (c == "#" && i > 1 && substr(s, i - 1, 1) ~ /[ \t]/) {
+          rest = substr(s, i)
+          gsub("[A-Za-z]" sq "[A-Za-z]", "", rest)
+          return (index(rest, "\"") || index(rest, sq)) ? s : substr(s, 1, i - 1)
+        }
+      }
+      return s
+    }
+    function mentions(line, title,   low, from, at, len, name, head, word, t, v) {
+      low = tolower(line); from = 1
+      while (match(substr(low, from), /minimum[-_]?release[-_]?age([-_]?(exclude|strict))?|trust[-_]?lockfile|workspace[-_]?dir|(global[-_]?)?pnpmfile|ignore[-_]?workspace/)) {
         at = from + RSTART - 1; len = RLENGTH; from = at + len
         if (substr(low, from, 1) ~ /[a-z0-9_-]/) continue
-        name = substr(low, at, len); gsub(/[-_]/, "", name)
+        name = norm(substr(low, at, len))
         head = substr(low, 1, at - 1); word = ""
         if (match(head, /[a-z0-9_.-]+$/)) { word = substr(head, RSTART); head = substr(head, 1, RSTART - 1) }
         if (name == "workspacedir" && word != "pnpm_config_" && word != "npm_config_") continue
-        if (any) { print NR "\t" name "\t?"; continue }
-        t = substr($0, from); sub("^[\"" sq "]", "", t)
+        if (any) { if (name !~ /pnpmfile|ignore/) out(name, "?"); continue }
+        if (name == "ignoreworkspace" && word != "--") continue
+        t = substr(line, from); sub("^[\"" sq "]", "", t)
         if (word == "pnpm_config_" || name == "workspacedir") v = value(t, head ~ /^[ \t]*env[ \t]+$/)
+        else if (title) continue
+        else if (name ~ /pnpmfile/ && (word == "--" || word == "--config.")) v = "?"
+        else if (name == "ignoreworkspace") v = (t ~ /^=false/) ? "" : "?"
         else if (word == "--config." || word == "--") v = value(t, 0)
-        else if (word != "") continue
-        else if (head ~ ("(^|[ \t])set[ \t]+(--[a-z=.-]+[ \t]+)*[\"" sq "]?$")) v = value(t, 1)
-        else if (t ~ /^[ \t]*[=:]/) v = value(t, 0)
+        else if (word == "" && t ~ /^[ \t]*[=:]/) v = value(t, 0)
         else continue
-        print NR "\t" name "\t" v
+        if (name == "ignoreworkspace" && v == "") continue
+        out(name, v)
       }
     }
+    # One pnpm command, read token by token with quotes removed: config writes, and the flags that only mean something to pnpm.
+    function command(seg,   n, tok, i, j, t, k, v, verb, installs, envfile, running) {
+      n = split(seg, tok, /[ \t,]+/)
+      for (i = 1; i <= n; i++) {
+        t = tok[i]
+        sub(/^.*[\/:{=(`[]/, "", t)
+        if (!running) { if (t ~ /^(pnpm|pn)([.]cmd|@[^ ]*)?[]})]*$/) running = 1; continue }
+        t = tok[i]; gsub(/^[[({]+|[])}]+$/, "", t)
+        if (t == "set" || t == "delete") verb = t
+        if (t ~ /^(i|install|add|up|update|upgrade|it|install-test|ci|fetch|dedupe|prune|remove|rm|un|uni|uninstall|import|rebuild|link|dlx)$/) installs = 1
+        if (t ~ /^--env-file(=|$)/) envfile = 1
+        if (verb == "") continue
+        k = t; sub(/=.*/, "", k); sub(/^[.[]+/, "", k); sub(/[].[].*$/, "", k); k = norm(k)
+        if (k !~ /^(minimumreleaseage(exclude|strict)?|trustlockfile|(global)?pnpmfile)$/) continue
+        v = ""
+        if (index(t, "=")) { v = t; sub(/^[^=]*=/, "", v) }
+        else for (j = i + 1; j <= n; j++) {
+          if (tok[j] ~ /^--(location|dir|reporter|loglevel|store-dir|state-dir|env-file)$/ || tok[j] == "-C") { j++; continue }
+          if (tok[j] ~ /^-/) continue
+          v = tok[j]; if (index(v, "[") == 0) sub(/[])}]+$/, "", v)
+          break
+        }
+        if (verb == "delete" || v == "" || v == "undefined" || v == "<empty>" || k ~ /pnpmfile/) v = "?"
+        out(k, v)
+      }
+      if (envfile && installs) out("envfile", "?")
+    }
+    function judge(line,   title, n, seg, i) {
+      line = uncomment(line)
+      title = line ~ /^[ \t]*(-[ \t]+)?(name|displayName|description):[ \t]/
+      mentions(line, title)
+      if (title || any) return
+      gsub("\"\"|" sq sq, "<empty>", line)
+      gsub("[\\\\\"" sq "]", "", line)
+      n = split(line, seg, /[;&|]/)
+      for (i = 1; i <= n; i++) command(seg[i])
+    }
+    { sub(/\r$/, "") }
+    /^[ \t]*(#|\/\/|\*)/ { next }
+    {
+      if (held == "") start = NR
+      line = held uncomment($0); held = ""
+      if (line ~ /\\[ \t]*$/) { sub(/\\[ \t]*$/, " ", line); held = line; next }
+      judge(line)
+    }
+    END { if (held != "") judge(held) }
   ' "$1"
 }
 
@@ -300,11 +365,23 @@ env_refusal() {
   bad "$1 sets $2, which overrides pnpm-workspace.yaml and can end the release-age wait. Remove it; only $fast_lane may let a version skip the wait."
 }
 
+# settings_in <file> <any> <minutes the wait must keep>
+settings_in() {
+  local f=$1 found n key val
+  found=$(env_mentions "$f" "$2") || { bad "$f cannot be read, so its pnpm settings cannot be checked. Restore it as a readable text file."; return; }
+  while IFS="$tab" read -r n key val; do
+    [ -n "$n" ] || continue
+    env_setting_ok "$key" "$val" "$3" || env_refusal "$f:$n" "$key"
+  done <<ENV_FOUND
+$found
+ENV_FOUND
+}
+
 # release_age_env <minutes the wait must keep>
 release_age_env() {
-  local need=$1 name key f any found n val here
+  local need=$1 name key f any val here
   here=$(pwd -P)
-  for name in $(compgen -e | grep -iE '^(pnpm_config_(minimum_release_age(_exclude|_strict)?|trust_lockfile|workspace_dir)|npm_config_workspace_dir)$'); do
+  for name in $(compgen -e | grep -iE '^(pnpm_config_(minimum_release_age(_exclude|_strict)?|trust_lockfile|(global_)?pnpmfile|workspace_dir)|npm_config_workspace_dir)$'); do
     val=${!name}
     key=$(printf '%s' "${name#*_*_}" | tr '[:upper:]' '[:lower:]' | tr -d '_')
     # A workspace folder that is this one changes nothing.
@@ -315,13 +392,13 @@ release_age_env() {
     [ -f "$f" ] || continue
     any=0
     case "$f" in .pnpmfile.*) any=1 ;; esac
-    found=$(env_mentions "$f" "$any") || { bad "$f cannot be read, so its pnpm settings cannot be checked. Restore it as a readable text file."; continue; }
-    while IFS="$tab" read -r n key val; do
-      [ -n "$n" ] || continue
-      env_setting_ok "$key" "$val" "$need" || env_refusal "$f:$n" "$key"
-    done <<ENV_FOUND
-$found
-ENV_FOUND
+    settings_in "$f" "$any" "$need"
+  done
+  # A pnpmfile the workspace file names is a hook like .pnpmfile.cjs.
+  for key in pnpmfile globalPnpmfile; do
+    ws_lines pnpm-workspace.yaml | grep -E "^$key:" >/dev/null || continue
+    f=$(yaml_value pnpm-workspace.yaml "$key")
+    if [ -f "$f" ]; then settings_in "$f" 1 "$need"; else bad "pnpm-workspace.yaml sets $key to something other than one file in this project, which the check cannot read. Name one file, or remove the setting."; fi
   done
 }
 

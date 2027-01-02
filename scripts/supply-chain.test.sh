@@ -1465,6 +1465,50 @@ envf 1 "a pnpmfile assignment" .pnpmfile.mjs "export const hooks={updateConfig(c
 envf 0 "a flag that keeps the wait" "$WF" "      - run: pnpm install --frozen-lockfile --config.minimum-release-age=20000 --trust-lockfile=false\n"
 envf 0 "a step name that only mentions the setting" "$WF" "      - name: Check minimumReleaseAge and trustLockfile\n"
 envf 0 "a pnpmfile without these settings" .pnpmfile.cjs "module.exports={hooks:{readPackage:(p)=>p}}\n"
+run_line() { envf "$1" "$2" "$WF" "      - run: $2\n"; }
+for c in 'pnpm config set -g trustLockfile true' 'pnpm config set --location global trustLockfile true' \
+  "pnpm config set -g minimumReleaseAgeExclude '[\"left-pad\"]' --json" 'pnpm set trustLockfile true' 'pnpm c set trustLockfile=true' \
+  'pnpm -g config set minimumReleaseAgeStrict false' 'pnpm --reporter silent config set --json trustLockfile true' \
+  'pnpm config set trustLockfile --location global true' 'corepack pnpm@12.19.0 config set trustLockfile true' \
+  'pnpm config set --location=project minimumReleaseAge' "pnpm config set --location=project minimumReleaseAge ''" \
+  'pnpm config set --location=project minimumReleaseAge undefined' 'pnpm config set globalPnpmfile hooks.cjs' \
+  'pnpm config delete minimumReleaseAge' 'pnpm config delete --location=project minimum-release-age' \
+  'pnpm install --frozen-lockfile --ignore-workspace' 'pnpm --ignore-workspace=true install --frozen-lockfile' \
+  'pnpm install --frozen-lockfile --env-file=ci.env' 'pnpm --env-file ci.env install --frozen-lockfile' \
+  'pnpm install --frozen-lockfile --config.pnpmfile=x.cjs' 'pnpm install --frozen-lockfile --config.global-pnpmfile=x.cjs' \
+  'pnpm install --frozen-lockfile --pnpmfile x.cjs' 'PNPM_CONFIG_PNPMFILE=x.cjs pnpm install --frozen-lockfile' \
+  'echo "a # b" && pnpm config set trustLockfile true' 'echo x # "y" && PNPM_CONFIG_TRUST_LOCKFILE=true'; do
+  run_line 1 "$c"
+done
+for c in 'pnpm config set -g minimumReleaseAge 20000' 'pnpm config set --location=project trustLockfile false' \
+  "pnpm config set minimumReleaseAgeExclude '[]' --json" 'pnpm config get minimumReleaseAge' 'pnpm config set store-dir .store' \
+  'pnpm install --frozen-lockfile --ignore-workspace=false' 'pnpm install --frozen-lockfile --ignore-workspace-root-check' \
+  'pnpm --env-file .env.test test' 'node --env-file=.env.test server.js' \
+  'pnpm install --frozen-lockfile  # never pass --trust-lockfile here' \
+  'pnpm install --frozen-lockfile # keep pnpm_config_minimum_release_age and minimumReleaseAge unset'; do
+  run_line 0 "$c"
+done
+envf 0 "a step title that names a flag" "$WF" "      - name: Refuse --trust-lockfile\n        run: pnpm install --frozen-lockfile\n"
+envf 1 "a command split with a backslash" "$WF" "      - run: |\n          pnpm config set \\\\\n            trustLockfile true\n"
+envf 1 "a config write in a package.json script" package.json "{\"name\":\"x\",\"scripts\":{\"i\":\"pnpm config set -g trustLockfile true\"}}\n"
+envf 1 "a config write in exec form" Dockerfile "RUN [\"pnpm\", \"config\", \"set\", \"-g\", \"trustLockfile\", \"true\"]\n"
+for v in PNPM_CONFIG_PNPMFILE=x.cjs pnpm_config_global_pnpmfile=x.cjs; do
+  sc_pnpm env-hook
+  envp 1 "env: $v in the gate's environment is refused" "$v"
+done
+# hook <expected exit> <label> <hook text>: a pnpmfile that the workspace file names.
+hook() {
+  sc_pnpm env-hookfile
+  mkdir -p "$D/ci"
+  printf '%b' "$3" > "$D/ci/hooks.cjs"
+  printf 'pnpmfile: ci/hooks.cjs\n' >> "$D/pnpm-workspace.yaml"
+  fp "$1" "env: $2"
+}
+hook 1 "a named pnpmfile that changes the wait" "module.exports={hooks:{updateConfig:(c)=>({...c,minimumReleaseAge:0})}}\n"
+hook 0 "a named pnpmfile that leaves it alone" "module.exports={hooks:{readPackage:(p)=>p}}\n"
+sc_pnpm env-hookmissing
+printf 'pnpmfile: ci/none.cjs\n' >> "$D/pnpm-workspace.yaml"
+fp 1 "env: a named pnpmfile that is missing is refused"
 # ws <expected exit> <label> <line added to pnpm-workspace.yaml>
 ws() {
   sc_pnpm env-ws
