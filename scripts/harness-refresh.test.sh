@@ -1680,6 +1680,26 @@ check "probe unshipped path with shipped bytes: not recorded" "" "$(entry "$T/u-
 check "probe unrecorded data file (test count): not recorded" "" "$(entry "$T/u-ns" .claude/test-count.txt)"
 absent "a fresh project reports nothing unrecorded" "unrecorded " "$out"
 
+# The two upgrade notes: printed after an apply for a project-owned CI file and for an AGENTS.md over the lean target, and in no other run.
+CIN="your CI file is your own"; AGN="AGENTS.md is over the lean target of 6144 bytes"
+seed "$T/nt" nextjs
+out=$(run "$T/nt" --apply)
+absent "notes: seeded CI file, no CI speed note" "$CIN" "$out"
+absent "notes: AGENTS.md inside the target, no trim note" "$AGN" "$out"
+commit "$T/nt" applied
+head -c 7000 /dev/zero | tr '\0' x >>"$T/nt/AGENTS.md"; commit "$T/nt" long
+out=$(run "$T/nt" --apply); rc=$?
+contains "notes: AGENTS.md over the target, apply names the trim script" "agents-trim.sh" "$(printf '%s\n' "$out" | grep -F "$AGN")"
+check "notes: the trim note leaves exit 0" 0 "$rc"
+echo '# mine' >>"$T/nt/.github/workflows/ci.yml"; commit "$T/nt" own
+out=$(run "$T/nt")
+absent "notes: dry run, no CI speed note" "$CIN" "$out"
+absent "notes: dry run, no trim note" "$AGN" "$out"
+out=$(run "$T/nt" --apply)
+contains "notes: edited CI file, apply names the guide" "ci-speed.md" "$(printf '%s\n' "$out" | grep -F "$CIN")"
+rm -f "$T/nt/.github/workflows/ci.yml.protostar-new"; run "$T/nt" --keep .github/workflows/ci.yml >/dev/null; commit "$T/nt" kept
+contains "notes: CI file kept by the owner, apply still names the guide" "$CIN" "$(run "$T/nt" --apply)"
+
 fi # shard-end recovery
 echo "shard ${SHARD_SEL:-all}: ran groups:$SHARD_RAN"
 exit $fail

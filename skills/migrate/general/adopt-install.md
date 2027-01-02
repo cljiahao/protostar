@@ -58,7 +58,7 @@ The change-size gate takes the first-push path only with no named base, no CI, a
 
 ## CI workflow file
 
-No adopt script installs the CI file. Copy it in Phase 4 Step 4d (`phase-4-upgrade.md`): the "Template files" paragraph gives the source (`<skill-dir>/../scaffold/shared/template-ci/github-ts/`, `github-py/` or `azure/`) and the `strip-stack-blocks.sh` command, bullet Step B3 the destination; never copy the template file unstripped.
+No adopt script installs the CI file. Copy it in Phase 4 Step 4d (`phase-4-upgrade.md`): the "Template files" paragraph gives the source (`<skill-dir>/../scaffold/shared/template-ci/github-ts/`, `github-py/` or `azure/`) and the `strip-stack-blocks.sh` command, bullet Step B3 the destination; never copy the template file unstripped. A project that keeps its own CI file gets the gates but not the seeded pipeline's speed work. Say so to the user and offer [ci-speed.md](ci-speed.md), after the adoption, as its own pull request.
 
 ## CI outside the repo
 

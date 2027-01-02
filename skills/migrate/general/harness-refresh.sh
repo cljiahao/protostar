@@ -1669,5 +1669,16 @@ if [ "$N_MOD" -gt 0 ] && [ "$FAILED" -eq 0 ]; then echo "Exit 1: $(waiting_text 
 if [ "$FAILED" -ne 0 ]; then
   echo "PARTIAL: the tree is partly applied. written:${WLIST:- none}. not written:${NWLIST:- none}."
 fi
+# Speed work and the AGENTS.md trim are not applied by a refresh, so an apply that ran to the end says where they are. A kept CI file leaves the run partial, so the state line does not decide this.
+if [ "$APPLY" -eq 1 ] && [ "$FAILED" -eq 0 ]; then
+  # A CI file is the project's own when the plan calls it edited, or settled by the owner.
+  if awk -F "$TAB" '($2 == ".github/workflows/ci.yml" || $2 == "azure-pipelines.yml") && ($1 == "MODIFIED" || $5 ~ /^settled by you/) { f = 1 } END { exit !f }' "$RES"; then
+    echo "note: your CI file is your own, so the seeded pipeline's speed work (such as test shards) is not applied to it; see $GEN/ci-speed.md"
+  fi
+  LEAN=$(sed -n 's/^LEAN=\([0-9][0-9]*\).*/\1/p' "$GEN/agents-trim.sh")
+  if [ -n "$LEAN" ] && [ -f "$P/AGENTS.md" ] && [ ! -L "$P/AGENTS.md" ] && [ "$(wc -c <"$P/AGENTS.md")" -gt "$LEAN" ]; then
+    echo "note: AGENTS.md is over the lean target of $LEAN bytes; trim it once with: bash \"$GEN/agents-trim.sh\" \"$P\""
+  fi
+fi
 if [ "$N_MOD" -gt 0 ] || [ "$FAILED" -ne 0 ] || [ "$LIVE" -ne 0 ] || [ "$CMP" -ne 0 ] || [ "$GBRC" -ne 0 ]; then exit 1; fi
 exit 0

@@ -635,6 +635,31 @@ run_check "$d"
 check 0 "$(printf '%s\n' "$OUT" | grep -c 'is missing, linked or empty')" "baseline_wrapper[control]: a real wrapper is not refused for being unusable ($OUT)"
 rm -f "$d/.claude/gate-baseline.txt"
 
+# Windows: a native caller (lefthook) starts Git Bash with PWD=C:/..., and bash keeps that form. Only Git Bash can show it:
+# bash elsewhere ignores a PWD that does not start with "/".
+d=$(bare_project drive-pwd)
+printf '# project\n\nSee [x](missing.md).\n' > "$d/README.md"
+if command -v cygpath > /dev/null 2>&1; then
+  win=$(cd "$d" && pwd -W)
+  check "$win" "$(cd "$d" && env PWD="$win" bash -c 'printf %s "$PWD"')" "drive_pwd[precondition]: bash keeps the drive-letter PWD"
+  for arg in README.md "$win/README.md" "$(cygpath -w "$d/README.md")"; do
+    OUT=$(cd "$d" && env PWD="$win" bash scripts/check-docs.sh "$arg" 2>&1)
+    EC=$?
+    check 1 "$EC" "drive_pwd[$arg]: the named file is checked ($OUT)"
+    check 1 "$(printf '%s\n' "$OUT" | grep -c '^README\.md:3: ')" "drive_pwd[$arg]: the finding names the project path ($OUT)"
+  done
+else
+  echo "SKIP: drive_pwd needs Git Bash on Windows (no cygpath here)"
+fi
+# any platform: a drive-letter argument goes through cygpath, faked here
+mkdir -p "$T/fake-cygpath"
+# shellcheck disable=SC2016 # $FAKE_CYGPATH_OUT is literal text of the fake script
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$FAKE_CYGPATH_OUT"\n' > "$T/fake-cygpath/cygpath"
+chmod +x "$T/fake-cygpath/cygpath"
+OUT=$(cd "$d" && FAKE_CYGPATH_OUT="$d/README.md" PATH="$T/fake-cygpath:$PATH" bash scripts/check-docs.sh C:/anywhere/README.md 2>&1)
+EC=$?
+check 1 "$EC" "drive_argument: the converted file is checked ($OUT)"
+
 # the retired gate and its opt-in appear nowhere in the seeded layer or the kit
 old=$(grep -rnE 'readme-coupling|readme-freshness|skip-readme-check|ci-gates\.sh readme|richReadme|TC_RICH_README|README freshness' \
   "$REPO_ROOT/skills/scaffold" "$REPO_ROOT/skills/add" "$REPO_ROOT/skills/cleanup" "$REPO_ROOT/skills/review" "$REPO_ROOT/skills/standards" 2>/dev/null)
