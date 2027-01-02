@@ -16,6 +16,9 @@ declare -F check >/dev/null || { echo "supply-chain.test.sh: scripts/assert-lib.
 has() { # has <needle> <haystack> <description>
   if [[ "$2" == *"$1"* ]]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "FAIL: $3 — [$1] not in [$2]"; fi
 }
+lacks() { # lacks <needle> <haystack> <description>
+  case "$2" in *"$1"*) FAIL=$((FAIL + 1)); echo "FAIL: $3 — [$1] is in [$2]" ;; *) PASS=$((PASS + 1)) ;; esac
+}
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/sct.XXXXXX") || exit 2
 trap 'rm -rf "$T"' EXIT
@@ -1250,6 +1253,327 @@ uvlock 1 "$PP_FAST" "$LOCK_HEAD$EARLY$APP$(pkg fastapi)"$'\n[package.optional-de
 has '"uvicorn"' "$OUT" "uv.lock: the failure names the missing extra package"
 uvlock 1 "$PP_FAST" "$LOCK_HEAD$EARLY" "cut before the project's entry, which sorts after the packages kept"
 uvlock 0 "$PP_DEPS" "$(printf '%s' "$LOCK_HEAD$LOCK_DEP$LOCK_ROOT" | sed 's/$/\r/')" "control: CRLF line endings"
+
+# ── security fast lane: .claude/security-fast-lane.txt ────────────────────────
+# A dated line lets one exact version skip the release-age wait. Everything else fails closed.
+day() { date -u -d "$1 days" +%Y-%m-%d 2> /dev/null || date -u -v"$1d" +%Y-%m-%d; }
+FL=.claude/security-fast-lane.txt
+GID=GHSA-7r86-cg39-jmmj
+IN7=$(day +7)
+TODAY=$(day +0)
+TOMORROW=$(day +1)
+IN14=$(day +14)
+IN15=$(day +15)
+YESTERDAY=$(day -1)
+# fl <dir-name> <exclude entries, space separated or ''> <fast-lane file text as printf %b>
+fl() {
+  sc_pnpm "$1"
+  local e
+  if [ -n "$2" ]; then
+    printf 'minimumReleaseAgeExclude:\n' >> "$D/pnpm-workspace.yaml"
+    for e in $2; do printf '  - "%s"\n' "$e" >> "$D/pnpm-workspace.yaml"; done
+  fi
+  printf '%b' "$3" > "$D/$FL"
+}
+# fp <expected exit> <label> [needle...]: runs the gate in D.
+fp() {
+  local ec=$1 label=$2 n
+  shift 2
+  run "$D" check-supply-chain.sh
+  check "$ec" "$EC" "$label ($OUT)"
+  for n in "$@"; do has "$n" "$OUT" "$label: message"; done
+}
+ok_line="minimatch@11.0.25 $GID $IN7 fixes a ReDoS in the version we use"
+
+fl fl-good "minimatch@11.0.25" "# comment\n\n$ok_line\n"
+fp 0 "fast lane: an exclude entry with a valid line passes"
+fl fl-cve "minimatch@11.0.25" "minimatch@11.0.25 CVE-2027-12345 $IN7 fix\n"
+fp 0 "fast lane: a CVE id passes"
+fl fl-scoped "@scope/pkg@1.2.3" "@scope/pkg@1.2.3 $GID $IN7 fix\n"
+fp 0 "fast lane: a scoped name passes"
+fl fl-leftover "" "$ok_line\n"
+fp 0 "fast lane: a line whose exclude entry is gone passes with a notice" "$FL line 1" "remove the line"
+sc_pnpm fl-old
+printf 'some-pkg\n' > "$D/.claude/release-age-exclude.txt"
+printf 'minimumReleaseAgeExclude:\n  - some-pkg\n' >> "$D/pnpm-workspace.yaml"
+fp 0 "fast lane: an adoption entry needs no fast-lane line"
+fl fl-empty "" ""
+fp 0 "fast lane: an empty file passes"
+fl fl-comments "" "# only comments\n"
+fp 0 "fast lane: a comments-only file passes"
+sc_pnpm fl-missing
+fp 0 "fast lane: an older project without the file passes"
+
+fl fl-noline "minimatch@11.0.25" "# none\n"
+fp 1 "fast lane: an exclude entry with no line fails" "minimatch@11.0.25" "$FL"
+n=0
+# badline <label> <line> [exclude entry]: the line is refused by file and line number.
+badline() {
+  n=$((n + 1))
+  fl "fl-bad$n" "${3:-}" "# header\n$2\n"
+  fp 1 "fast lane: $1" "$FL line 2"
+}
+badline "no version" "minimatch $GID $IN7 fix"
+badline "a range" "minimatch@^11.0.0 $GID $IN7 fix"
+badline "two versions" "minimatch@11.0.25||11.0.26 $GID $IN7 fix"
+badline "a tag" "minimatch@latest $GID $IN7 fix"
+badline "a wildcard" "minimatch@11.0.x $GID $IN7 fix"
+badline "a pattern" "@scope/*@1.2.3 $GID $IN7 fix"
+badline "a prerelease" "minimatch@11.0.25-rc.1 $GID $IN7 fix"
+badline "no advisory id" "minimatch@11.0.25 $IN7 fix"
+badline "a short GHSA id" "minimatch@11.0.25 GHSA-1 $IN7 fix"
+badline "another id scheme" "minimatch@11.0.25 PYSEC-2027-1 $IN7 fix"
+badline "a CVE id with no number" "minimatch@11.0.25 CVE-2027 $IN7 fix"
+badline "no date" "minimatch@11.0.25 $GID fix"
+badline "a malformed date" "minimatch@11.0.25 $GID 2027-1-5 fix"
+badline "no reason" "minimatch@11.0.25 $GID $IN7"
+badline "an impossible date" "minimatch@11.0.25 $GID 2027-02-30 fix"
+badline "an expired date" "minimatch@11.0.25 $GID $YESTERDAY fix"
+badline "expiry today" "minimatch@11.0.25 $GID $TODAY fix"
+badline "expiry 15 days ahead" "minimatch@11.0.25 $GID $IN15 fix"
+badline "an expired line with its entry" "minimatch@11.0.25 $GID $YESTERDAY fix" "minimatch@11.0.25"
+fl fl-tomorrow "minimatch@11.0.25" "minimatch@11.0.25 $GID $TOMORROW fix\n"
+fp 0 "fast lane: expiry tomorrow passes"
+fl fl-14 "minimatch@11.0.25" "minimatch@11.0.25 $GID $IN14 fix\n"
+fp 0 "fast lane: expiry 14 days ahead passes"
+fl fl-dup "minimatch@11.0.25" "$ok_line\n$ok_line\n"
+fp 1 "fast lane: two lines for one version fail" "$FL line 2" "already"
+fl fl-otherver "minimatch@11.0.26" "$ok_line\n"
+fp 1 "fast lane: a line for another version does not cover the entry" "minimatch@11.0.26" "$FL line 1" "11.0.25"
+has "pnpm-workspace.yaml line $(grep -n -- '- .*minimatch@11.0.26' "$D/pnpm-workspace.yaml" | cut -d: -f1)" "$OUT" "fast lane: names the workspace line of the refused entry"
+fl fl-bare "minimatch" "$ok_line\n"
+fp 1 "fast lane: a line does not cover a bare name entry" "minimatch"
+has "takes MAJOR.MINOR.PATCH only" "$OUT" "fast lane: a bare name is told the fast lane cannot take it"
+lacks "<advisory id>" "$OUT" "fast lane: a bare name is not offered a line that would be refused"
+for v in minimatch@11.0.26-beta.1 minimatch@11.0.26+build.5; do
+  fl "fl-suffix-${v##*.}" "$v" ""
+  fp 1 "fast lane: $v cannot use the fast lane" "takes MAJOR.MINOR.PATCH only"
+  lacks "<advisory id>" "$OUT" "fast lane: $v is not offered a line that would be refused"
+done
+fl fl-crlf "minimatch@11.0.25" "$ok_line\r\n"
+fp 1 "fast lane: a CRLF file fails" "$FL line 1" "CRLF"
+fl fl-nul "minimatch@11.0.25" "$ok_line\0000\n"
+fp 1 "fast lane: a NUL byte fails" "$FL"
+printf '%s\n' "$ok_line" > "$T/real-lane.txt"
+fl fl-link "minimatch@11.0.25" ""
+ln -sf "$T/real-lane.txt" "$D/$FL"
+fp 1 "fast lane: a symlinked file fails" "$FL" "symlink"
+sc_pnpm fl-dir
+mkdir "$D/$FL"
+fp 1 "fast lane: a directory in place of the file fails" "$FL"
+if [ "$(id -u)" -ne 0 ]; then
+  fl fl-unread "minimatch@11.0.25" "$ok_line\n"
+  chmod 000 "$D/$FL"
+  fp 1 "fast lane: an unreadable file fails" "$FL"
+  chmod 644 "$D/$FL"
+fi
+# The adopt and refresh steps record the entries a project already had for good; a dated entry must never be recorded.
+fl fl-list "minimatch@11.0.25 some-pkg" "$ok_line\n"
+run "$D" check-supply-chain.sh --list-excludes
+check "0 some-pkg" "$EC $OUT" "fast lane: --list-excludes leaves a dated entry out"
+fl fl-listbad "minimatch@11.0.25 some-pkg" "minimatch@11.0.25 nonsense\r\n"
+run "$D" check-supply-chain.sh --list-excludes
+check "0 some-pkg" "$EC $OUT" "fast lane: --list-excludes leaves out an entry that any line names"
+check 0 "$(grep -cvE '^[[:space:]]*(#|$)' "$SH/template/$FL")" "fast lane: the seeded file holds comments only"
+
+# The gate and the ratchet's local check agree: the file is printable ASCII, tab and LF.
+for bytes in '# c\n# n\xe2\x80\xa8x\n' '# c\nminimatch@11.0.25 '"$GID $IN7"' caf\xc3\xa9\n' '# c\n# a\x0cb\n'; do
+  fl fl-bytes "" "$bytes"
+  fp 1 "fast lane: a byte outside printable ASCII is refused ($bytes)" "$FL line 2" "ASCII"
+  run "$D" check-supply-chain.sh --check-fast-lane "$FL" "$FL"
+  check 1 "$EC" "fast lane: --check-fast-lane refuses it too ($bytes)"
+  rm -rf "$D"
+done
+# ── pnpm_config_ settings that override pnpm-workspace.yaml ───────────────────
+# envp <expected exit> <label> <NAME=VALUE>: the gate with one variable in its own environment.
+envp() {
+  local ec=$1 label=$2
+  OUT=$(cd "$D" && env -u CI -u TF_BUILD -u GITHUB_ACTIONS "$3" PATH="$NOHL:$PATH" bash "$SC/check-supply-chain.sh" 2>&1)
+  check "$ec" "$?" "$label ($OUT)"
+}
+sc_pnpm env-process
+for v in pnpm_config_minimum_release_age=0 PNPM_CONFIG_MINIMUM_RELEASE_AGE=0 Pnpm_Config_Minimum_Release_Age=0 'pnpm_config_minimum_release_age= 0' \
+  pnpm_config_minimum_release_age=10079 pnpm_config_minimum_release_age=abc 'pnpm_config_minimum_release_age_exclude=["*"]' \
+  'PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE=["minimatch"]' pnpm_config_minimum_release_age_strict=false PNPM_CONFIG_TRUST_LOCKFILE=true; do
+  envp 1 "env: $v in the gate's environment is refused" "$v"
+  has "pnpm-workspace.yaml" "$OUT" "env: $v: message"
+done
+for v in pnpm_config_minimum_release_age=10080 pnpm_config_minimum_release_age=20000 pnpm_config_minimum_release_age= 'pnpm_config_minimum_release_age_exclude=[]' \
+  pnpm_config_minimum_release_age_strict=true pnpm_config_trust_lockfile=false npm_config_minimum_release_age=0 \
+  pnpm_config_minimum_release_age_ignore_missing_time=false pnpm_config_verify_deps_before_run=false; do
+  envp 0 "env: $v in the gate's environment passes" "$v"
+done
+# envf <expected exit> <label> <path> <text as printf %b>
+envn=0
+envf() {
+  envn=$((envn + 1))
+  sc_pnpm "env-file-$envn"
+  if [ "$3" = package.json ]; then printf '%b' "$4" > "$D/$3"; else
+    mkdir -p "$(dirname "$D/$3")"
+    printf '%b' "$4" > "$D/$3"
+  fi
+  fp "$1" "env: $2"
+}
+WF=.github/workflows/ci.yml
+A=pnpm_config_minimum_release_age
+U=PNPM_CONFIG_MINIMUM_RELEASE_AGE
+envf 1 "a workflow env block" "$WF" "env:\n  $U: 0\n"
+has "$WF:2" "$OUT" "env: the message names the file and line"
+envf 1 "a quoted workflow value" "$WF" "env:\n  \"$A\": \"0\"\n"
+envf 1 "a flow mapping" "$WF" "env: { $A: 0 }\n"
+envf 1 "a value on the next line" "$WF" "env:\n  $A:\n    0\n"
+envf 1 "a block scalar value" "$WF" "env:\n  $A: >-\n    0\n"
+envf 1 "a value from an expression" "$WF" "env:\n  $A: \${{ vars.AGE }}\n"
+envf 1 "a write to GITHUB_ENV" "$WF" "      - run: echo \"$U=0\" >> \"\$GITHUB_ENV\"\n"
+envf 1 "an inline assignment" "$WF" "      - run: $A=0 pnpm install --frozen-lockfile\n"
+envf 1 "an export" "$WF" "      - run: export $A=\"0\"\n"
+envf 1 "a second assignment on one line" "$WF" "      - run: $A=10080 $A=0 pnpm install --frozen-lockfile\n"
+envf 1 "a value glued after quotes" "$WF" "      - run: $A=\"\"0 pnpm install --frozen-lockfile\n"
+envf 1 "a PowerShell assignment" "$WF" "      - run: \$env:$U = '0'\n"
+envf 1 "an Azure name and value pair" azure-pipelines.yml "variables:\n  - name: $U\n    value: 0\n"
+envf 1 "a Dockerfile ENV" Dockerfile "ENV $A=0\n"
+envf 1 "a Dockerfile ENV in the space form" Dockerfile "ENV $A 0\n"
+envf 1 "a Dockerfile ARG with no value" Dockerfile "ARG $U\n"
+envf 1 "another Dockerfile" Dockerfile.build "ENV CI=1 $A=0\n"
+envf 1 "a package.json script" package.json "{\"name\":\"x\",\"scripts\":{\"i\":\"$A=0 pnpm install\"}}\n"
+envf 1 "a lefthook env map" lefthook.yml "pre-commit:\n  commands:\n    a:\n      env:\n        $A: 0\n"
+envf 1 "a hook script" .lefthook/pre-push/a.sh "export ${U}_EXCLUDE='[\"x\"]'\\n"
+envf 1 "the Claude settings env" .claude/settings.json "{\"env\":{\"$U\":\"0\"}}\n"
+envf 1 "a composite action" .github/actions/setup/action.yml "env:\n  $A: 1440\n"
+envf 1 "an exclude list" "$WF" "env:\n  ${A}_exclude: '[\"*\"]'\n"
+envf 1 "strict off" "$WF" "env:\n  ${U}_STRICT: false\n"
+envf 1 "a trusted lockfile" "$WF" "env:\n  PNPM_CONFIG_TRUST_LOCKFILE: 'true'\n"
+envf 0 "an equal wait" "$WF" "env:\n  $U: 10080\n"
+envf 0 "a longer wait, quoted, with a comment" "$WF" "env:\n  $A: '20000' # longer\n"
+envf 0 "a longer wait inline" "$WF" "      - run: $A=20000 pnpm install --frozen-lockfile\n"
+envf 0 "a longer wait in the Dockerfile space form" Dockerfile "ENV $A 20000\n"
+envf 0 "a longer wait in a package.json script" package.json "{\"name\":\"x\",\"scripts\":{\"i\":\"$A=20000 pnpm install --frozen-lockfile\"}}\n"
+envf 0 "an empty value" "$WF" "env:\n  $A: ''\n"
+envf 0 "a comment line" "$WF" "# never set $A=0\n"
+envf 0 "an npm_config_ name, which pnpm ignores" "$WF" "env:\n  npm_config_minimum_release_age: 0\n"
+envf 0 "another pnpm setting" "$WF" "env:\n  pnpm_config_verify_deps_before_run: false\n"
+envf 0 "a longer name" "$WF" "env:\n  MY_$U: 0\n"
+envf 1 "a --config flag" "$WF" "      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0\n"
+envf 1 "a camel case flag" package.json "{\"name\":\"x\",\"scripts\":{\"i\":\"pnpm install --config.minimumReleaseAgeExclude=minimatch\"}}\n"
+envf 1 "--trust-lockfile" Dockerfile "RUN pnpm install --frozen-lockfile --trust-lockfile\n"
+envf 1 "pnpm config set" "$WF" "      - run: pnpm config set --global trustLockfile true\n"
+envf 1 "pnpm config set of the age" "$WF" "      - run: pnpm config set minimumReleaseAge 0\n"
+envf 1 "a setting appended to the workspace file" "$WF" "      - run: echo 'minimumReleaseAgeStrict: false' >> pnpm-workspace.yaml\n"
+envf 1 "a redirected workspace folder" "$WF" "env:\n  NPM_CONFIG_WORKSPACE_DIR: ci/ws\n"
+envf 1 "a pnpmfile hook" .pnpmfile.cjs "module.exports={hooks:{updateConfig:(c)=>({...c,minimumReleaseAge:20000})}}\n"
+envf 1 "a pnpmfile assignment" .pnpmfile.mjs "export const hooks={updateConfig(c){c.trustLockfile = true; return c}}\n"
+envf 0 "a flag that keeps the wait" "$WF" "      - run: pnpm install --frozen-lockfile --config.minimum-release-age=20000 --trust-lockfile=false\n"
+envf 0 "a step name that only mentions the setting" "$WF" "      - name: Check minimumReleaseAge and trustLockfile\n"
+envf 0 "a pnpmfile without these settings" .pnpmfile.cjs "module.exports={hooks:{readPackage:(p)=>p}}\n"
+run_line() { envf "$1" "$2" "$WF" "      - run: $2\n"; }
+for c in 'pnpm config set -g trustLockfile true' 'pnpm config set --location global trustLockfile true' \
+  "pnpm config set -g minimumReleaseAgeExclude '[\"left-pad\"]' --json" 'pnpm set trustLockfile true' 'pnpm c set trustLockfile=true' \
+  'pnpm -g config set minimumReleaseAgeStrict false' 'pnpm --reporter silent config set --json trustLockfile true' \
+  'pnpm config set trustLockfile --location global true' 'corepack pnpm@12.19.0 config set trustLockfile true' \
+  'pnpm config set --location=project minimumReleaseAge' "pnpm config set --location=project minimumReleaseAge ''" \
+  'pnpm config set --location=project minimumReleaseAge undefined' 'pnpm config set globalPnpmfile hooks.cjs' \
+  'pnpm config delete minimumReleaseAge' 'pnpm config delete --location=project minimum-release-age' \
+  'pnpm install --frozen-lockfile --ignore-workspace' 'pnpm --ignore-workspace=true install --frozen-lockfile' \
+  'pnpm install --frozen-lockfile --env-file=ci.env' 'pnpm --env-file ci.env install --frozen-lockfile' \
+  'pnpm install --frozen-lockfile --config.pnpmfile=x.cjs' 'pnpm install --frozen-lockfile --config.global-pnpmfile=x.cjs' \
+  'pnpm install --frozen-lockfile --pnpmfile x.cjs' 'PNPM_CONFIG_PNPMFILE=x.cjs pnpm install --frozen-lockfile' \
+  'echo "a # b" && pnpm config set trustLockfile true' 'echo x # "y" && PNPM_CONFIG_TRUST_LOCKFILE=true'; do
+  run_line 1 "$c"
+done
+for c in 'pnpm config set -g minimumReleaseAge 20000' 'pnpm config set --location=project trustLockfile false' \
+  "pnpm config set minimumReleaseAgeExclude '[]' --json" 'pnpm config get minimumReleaseAge' 'pnpm config set store-dir .store' \
+  'pnpm install --frozen-lockfile --ignore-workspace=false' 'pnpm install --frozen-lockfile --ignore-workspace-root-check' \
+  'pnpm --env-file .env.test test' 'node --env-file=.env.test server.js' \
+  'pnpm install --frozen-lockfile  # never pass --trust-lockfile here' \
+  'pnpm install --frozen-lockfile # keep pnpm_config_minimum_release_age and minimumReleaseAge unset'; do
+  run_line 0 "$c"
+done
+envf 0 "a step title that names a flag" "$WF" "      - name: Refuse --trust-lockfile\n        run: pnpm install --frozen-lockfile\n"
+envf 1 "a command split with a backslash" "$WF" "      - run: |\n          pnpm config set \\\\\n            trustLockfile true\n"
+envf 1 "a config write in a package.json script" package.json "{\"name\":\"x\",\"scripts\":{\"i\":\"pnpm config set -g trustLockfile true\"}}\n"
+envf 1 "a config write in exec form" Dockerfile "RUN [\"pnpm\", \"config\", \"set\", \"-g\", \"trustLockfile\", \"true\"]\n"
+for v in PNPM_CONFIG_PNPMFILE=x.cjs pnpm_config_global_pnpmfile=x.cjs; do
+  sc_pnpm env-hook
+  envp 1 "env: $v in the gate's environment is refused" "$v"
+done
+# However pnpm is spelled or its line is punctuated, a config write is still one, and text after a "#" the shell reads as text still runs.
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+for c in 'pnpm.exe config set minimumReleaseAge 0' 'pnpm.CMD config set trustLockfile true' 'PNPM config set -g trustLockfile true' \
+  '`which pnpm` config set -g trustLockfile true' '$PM config set trustLockfile true' '${PNPM:-pnpm} config set -g trustLockfile true' \
+  'pnpm -r --filter "a|b" config set -g trustLockfile true' 'pnpm config >/dev/null 2>&1 set -g trustLockfile true' \
+  "echo a'b # c'd && pnpm config set trustLockfile true" 'echo ${X:- #} && pnpm config set trustLockfile true' \
+  'echo `echo a # b` && pnpm config set trustLockfile true' 'echo a\ # && pnpm config set -g trustLockfile true' \
+  'pnpm --env-file ci.env -r --filter web install' 'pnpm --registry https://registry.npmjs.org --env-file=ci.env install'; do
+  run_line 1 "$c"
+done
+for c in 'pnpm --env-file=.env.test exec playwright install' 'pnpm --env-file=.env.test exec supabase link' \
+  'pnpm --env-file=.env.test run db:migrate -- --name add' "pnpm install --frozen-lockfile # don't pass --trust-lockfile here"; do
+  run_line 0 "$c"
+done
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+envf 1 "a pnpmfile string holding a #" .pnpmfile.cjs 'const s=`a # b`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+envf 1 "a pnpmfile line that starts with #" .pnpmfile.cjs 'const s=`\n# a`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
+# A variable standing where the command goes is read as pnpm; as an argument it is not.
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+for c in '$PM config delete minimumReleaseAge' '$PM config -g set trustLockfile true' '$PM --env-file ci.env install --frozen-lockfile' \
+  '"$PM" config delete minimumReleaseAge' 'cd app && $PM config delete minimumReleaseAge' 'CI=1 sudo "${PM}" --env-file=ci.env i' \
+  '$PM --registry https://r.example --env-file ci.env install'; do
+  run_line 1 "$c"
+done
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+for c in '$CMD install' '$DOCKER run --env-file x image' '"$HELM" install' '$DOCKER compose --env-file .env up -d' '$COMPOSE --env-file .env up' \
+  'echo $PM config delete minimumReleaseAge' './deploy.sh "$PM" --env-file ci.env install' '$PM --env-file .env.test exec playwright install' \
+  'pnpm install --frozen-lockfile # see $(date)'; do
+  run_line 0 "$c"
+done
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+envf 1 "a variable command in package.json" package.json '{"name":"x","scripts":{"a":"ls","i":"$PM config delete minimumReleaseAge"}}\n'
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+envf 0 "variables in package.json that change nothing" package.json '{"name":"x","scripts":{"a":"$CMD install","b":"$DOCKER run --env-file x image"}}\n'
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+envf 1 "a variable command in exec form" Dockerfile 'RUN ["$PM", "config", "delete", "minimumReleaseAge"]\n'
+# "#" does not stop a $( ) inside a heredoc or a multi-line string.
+# block <expected exit> <label> <first line> <second line> <third line>: one multi-line workflow step.
+block() { envf "$1" "$2" "$WF" "      - run: |\n          $3\n          $4\n          $5\n"; }
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+block 1 "a substitution after # in a heredoc" 'cat <<EOF' 'x # $(pnpm config set trustLockfile true)' EOF
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+block 1 "a substitution on a heredoc line that starts with #" 'cat <<EOF' '# $(pnpm config set trustLockfile true)' EOF
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+block 1 "a substitution after # in a multi-line string" 'echo "a' 'b # $(pnpm config set trustLockfile true)' '"'
+# hook <expected exit> <label> <hook text>: a pnpmfile that the workspace file names.
+hook() {
+  sc_pnpm env-hookfile
+  mkdir -p "$D/ci"
+  printf '%b' "$3" > "$D/ci/hooks.cjs"
+  printf 'pnpmfile: ci/hooks.cjs\n' >> "$D/pnpm-workspace.yaml"
+  fp "$1" "env: $2"
+}
+hook 1 "a named pnpmfile that changes the wait" "module.exports={hooks:{updateConfig:(c)=>({...c,minimumReleaseAge:0})}}\n"
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+hook 1 "a named pnpmfile with a # inside a string" 'const s=`a # b`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
+hook 0 "a named pnpmfile that leaves it alone" "module.exports={hooks:{readPackage:(p)=>p}}\n"
+sc_pnpm env-hookmissing
+printf 'pnpmfile: ci/none.cjs\n' >> "$D/pnpm-workspace.yaml"
+fp 1 "env: a named pnpmfile that is missing is refused"
+# ws <expected exit> <label> <line added to pnpm-workspace.yaml>
+ws() {
+  sc_pnpm env-ws
+  printf '%b' "$3" >> "$D/pnpm-workspace.yaml"
+  fp "$1" "env: $2"
+}
+ws 1 "trustLockfile in the workspace file" "trustLockfile: true\n"
+ws 1 "a quoted trustLockfile key" "\"trustLockfile\": true\n"
+ws 1 "strict off in the workspace file" "minimumReleaseAgeStrict: false\n"
+ws 1 "a value on the next line" "minimumReleaseAgeStrict:\n  false\n"
+ws 0 "the safe values in the workspace file" "trustLockfile: false\nminimumReleaseAgeStrict: true # keep\n"
+sc_pnpm env-wsdir
+envp 0 "env: a workspace folder that is the project passes" "npm_config_workspace_dir=$D"
+envp 1 "env: another workspace folder is refused" "PNPM_CONFIG_WORKSPACE_DIR=$T"
+D=$(fixture env-nopnpm)
+printf 'requests==2.0.0 --hash=sha256:abc\n' > "$D/requirements.txt"
+envp 0 "env: a project without package.json ignores the variable" pnpm_config_minimum_release_age=0
 
 echo "supply-chain.test: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

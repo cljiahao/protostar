@@ -43,6 +43,8 @@ put_seeded() {
 }
 commit_all() { (cd "$1" && git add -A && git commit -q -m "${2:-c}"); }
 lines() { seq 1 "$1" > "$2"; }
+# The fixtures must stay loose objects: a probe deletes one by hand, and Git's automatic maintenance packs them on a chance that depends on the object hashes.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false
 
 # adopt <name> [harness]: a repository whose origin/main holds only a README (or, with "harness", already holds the seeded harness) and whose branch "work" holds the adoption: seeded files plus 50 project lines. Sets D.
 adopt() {

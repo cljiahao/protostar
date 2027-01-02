@@ -1,0 +1,4 @@
+# Security fixes that may skip the minimumReleaseAge wait, one line each:
+#   <name>@<MAJOR.MINOR.PATCH> <GHSA-...|CVE-YYYY-N> <YYYY-MM-DD expiry> <reason>
+# The expiry is after today (UTC) and at most 14 days ahead. Add the same name@version to minimumReleaseAgeExclude in pnpm-workspace.yaml.
+# For security fixes only: routine updates wait. A person reviews each line (docs/harness.md); remove both lines once the version is 7 days old.

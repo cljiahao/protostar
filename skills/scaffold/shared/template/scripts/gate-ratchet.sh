@@ -10,6 +10,7 @@
 #   (f) scripts/gate-baselined.sh (the wrapper that forgives recorded findings) changes in any byte, or is deleted: WEAKENED (the wrapper enforces the gates, so the allow-gate-change label cannot waive it: it needs the owner review that branch protection requires). A granted adoption bootstrap skips it only when its verified rows hold this exact path with the hash of the HEAD blob; a grant on some other row does not. The same per-file vouch is required of gate-baseline.sh and lib.sh before check (d) accepts an adoption baseline. Allow-list: the exact name gate-baselined.sh under any project prefix, any case.
 #   (e) .claude/complexity-ignore-allow.txt (the directories the complexity check may leave unlinted) gains no entry; a new file counts every entry. The allow-gate-change label waives it, so a person reviews each added directory.
 #   (i) smoke.conf (the smoke gate's setting, read by scripts/smoke.sh) gains or changes a line that is neither blank nor a # comment: WEAKENED, waived by the allow-gate-change label; removing one is clean.
+#   (j) .claude/security-fast-lane.txt (versions that may skip the release-age wait) gains or changes a line that is neither blank nor a # comment: WEAKENED, waived by the allow-gate-change label; removing one is clean. "auto" outside CI (as lib.sh in_ci judges it), the run before a push, passes added lines that check-supply-chain.sh --check-fast-lane accepts and prints a NOTE. UNREADABLE: a non-regular file, a byte other than printable ASCII, tab and LF, or a working-tree-encoding attribute on the file in the checkout, the index or HEAD, since the gate reads the checked-out text; also a .claude that is a symlink or submodule with a fast-lane file behind it, since git lists no such file to compare.
 # A value the merge base has and HEAD no longer yields fails closed (UNREADABLE). A tracked config file that the merge base had and HEAD lacks is WEAKENED.
 # With no base ref at all (a first push) there is nothing to compare: it prints "first push" and exits 0. A missing or shallow base, or CI without a base branch, fails closed.
 # Not judged: files under <project>/.claude/.harness-base/ (the harness refresh's merge copies of the seeded files; no gate reads a setting from them). The harness base step (verify-harness.sh --base) reports a hand edit of a copy whose name --list-guarded lists, outside a granted refresh.
@@ -64,6 +65,9 @@ fi
 
 base_ref=${1:-}
 [ -n "$base_ref" ] || die "usage: gate-ratchet.sh <base-ref|auto> (for example origin/main; auto picks protostar.base, origin/HEAD, origin/main or origin/master)"
+# CI always names its base. Local means what in_ci says; an older lib.sh without it cannot say, so the run counts as CI.
+local_run=no
+if [ "$base_ref" = auto ] && declare -F in_ci > /dev/null && ! in_ci; then local_run=yes; fi
 if [ "$base_ref" = auto ]; then
   # An edited, older lib.sh has no base_key: resolve_base may then drop a configured base. A rewritten base_key is not caught.
   if ! declare -F base_key > /dev/null && { git config --local --get protostar.base || git config --local --get templatecentral.base; } > /dev/null 2>&1; then
@@ -312,6 +316,70 @@ while IFS= read -r p; do
   now=$(smoke_lines HEAD "$p")
   [ -z "$now" ] || [ "$now" = "$(smoke_lines "$mb" "$p")" ] || finding WEAKENED "$p" "the smoke setting is added or changed (the smoke gate checks less or another route); the allow-gate-change label waives this, so a person reviews it"
 done < <(gr -Ei '(^|/)smoke[.]conf$' "$wd/head.paths")
+
+# (j) the security fast lane: an added or changed line lets one version skip the release-age wait.
+fast_lane_lines() { LC_ALL=C grep -vE '^[[:space:]]*(#|$)' | LC_ALL=C sort; }
+# converted <path>: true when a working-tree-encoding attribute applies to it. The checkout, the index and HEAD can each hold a different .gitattributes; HEAD is read through a throwaway index, which works on any git.
+converted() {
+  local enc src
+  for src in checkout index head; do
+    case "$src" in
+      checkout) enc=$(git -c core.quotepath=false check-attr working-tree-encoding -- "$1") ;;
+      index) enc=$(git -c core.quotepath=false check-attr --cached working-tree-encoding -- "$1") ;;
+      head) enc=$(export GIT_INDEX_FILE="$wd/head.index"; git read-tree HEAD && git -c core.quotepath=false check-attr --cached working-tree-encoding -- "$1") ;;
+    esac || die "cannot read the attributes of $1"
+    case "$enc" in *": unspecified" | *": unset") ;; *) return 0 ;; esac
+  done
+  return 1
+}
+# A linked .claude lists no file of its own, yet the gate reads through it. It passes only when no fast-lane file is behind it, in the checkout or in the HEAD tree; any other answer (outside the tree, dangling, a loop) is refused.
+while IFS= read -r p; do
+  mode=$(git -c core.quotepath=false ls-tree HEAD -- "$p" 2> /dev/null | cut -c1-6)
+  case "$mode" in 120000 | 160000) ;; *) continue ;; esac
+  f=$p/security-fast-lane.txt
+  behind=no
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    behind=yes
+  elif [ "$mode" = 120000 ]; then
+    # Only a link that resolves inside the tree can be looked into: to a folder without the file, or to a plain file.
+    answer=$(printf 'HEAD:%s%s\n' "$(git rev-parse --show-prefix)" "$p" | git cat-file --batch-check --follow-symlinks) || die "cannot follow the link $p"
+    case "$answer" in
+      *" blob "*) ;;
+      *" tree "*)
+        entry=$(git ls-tree --full-tree "${answer%% *}" -- security-fast-lane.txt) || die "cannot list the folder behind $p"
+        [ -z "$entry" ] || behind=yes ;;
+      *) behind=yes ;;
+    esac
+  fi
+  [ "$behind" = no ] || finding UNREADABLE "$p" "this folder is a link and a security fast-lane file is, or may be, behind it, so its lines cannot be compared; make .claude a real folder"
+done < <(gr -Ei '(^|/)[.]claude$' "$wd/head.paths")
+while IFS= read -r p; do
+  mode=$(git -c core.quotepath=false ls-tree HEAD -- "$p" 2> /dev/null | cut -c1-6)
+  case "$mode" in 100644 | 100755) ;; *) finding UNREADABLE "$p" "the security fast-lane file is not a regular file"; continue ;; esac
+  blob HEAD "$p" > "$wd/fl.head" || die "cannot read $p"
+  # The gate reads the checked-out file: a conversion at checkout must not be able to make lines this blob does not show.
+  converted "$p" && { finding UNREADABLE "$p" "a working-tree-encoding attribute applies to the security fast-lane file, so the checked-out text can differ from the committed one; remove it from .gitattributes"; continue; }
+  other=$(LC_ALL=C tr -d '\11\12\40-\176' < "$wd/fl.head" | wc -c) || die "cannot read $p"
+  if [ "$((other))" -ne 0 ]; then
+    n=$(LC_ALL=C awk '/[^\t -~]/ && !n { n = NR } END { if (n) print n }' "$wd/fl.head") || n=""
+    finding UNREADABLE "$p" "the security fast-lane file holds a byte that is not printable ASCII, tab or LF${n:+ at line $n} (a CRLF line ending counts); save it as plain ASCII text with LF line endings"
+    continue
+  fi
+  fast_lane_lines < "$wd/fl.head" > "$wd/fl.new"
+  : > "$wd/fl.old"
+  if gr -Fxq -- "$p" "$wd/base.paths"; then blob "$mb" "$p" | tr -d '\r' | fast_lane_lines > "$wd/fl.old"; fi
+  LC_ALL=C comm -13 "$wd/fl.old" "$wd/fl.new" > "$wd/fl.added" || die "cannot compare the lines of $p"
+  [ -s "$wd/fl.added" ] || continue
+  # Every other line is blanked, so a message names the line as the file numbers it.
+  LC_ALL=C awk 'NR == FNR { added[$0] = 1; next } $0 in added { print; next } { print "" }' "$wd/fl.added" "$wd/fl.head" > "$wd/fl.checked" || die "cannot list the added lines of $p"
+  nums=$(grep -n . "$wd/fl.checked" | cut -d: -f1 | paste -sd, -) || nums=""
+  # "auto" outside CI is the run before a push: the line is checked for form and date there, and CI asks for the review.
+  if [ "$local_run" = yes ] && fl_ok=$(bash "$(dirname "$0")/check-supply-chain.sh" --check-fast-lane "$wd/fl.checked" "$p (added lines)") && [ "$fl_ok" = "check-supply-chain: fast-lane lines ok" ]; then
+    printf 'gate-ratchet: NOTE %s: a security exception is added. CI reports it until a reviewer checks it (docs/harness.md) and adds the allow-gate-change label.\n' "$p"
+    continue
+  fi
+  finding WEAKENED "$p" "a security exception line is added or changed at line $nums (it skips the release-age wait); a reviewer checks it (docs/harness.md), then adds the allow-gate-change label"
+done < <(gr -Ei '(^|/)[.]claude/security-fast-lane[.]txt$' "$wd/head.paths")
 
 # (b) thresholds and (c) switched-off tools, per tracked config of the merge base.
 while IFS= read -r p; do

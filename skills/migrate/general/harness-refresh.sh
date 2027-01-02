@@ -407,7 +407,7 @@ while IFS="$TAB" read -r tree rel mode ph; do
   fi
   # A pure allow-list template (comments only): the lines a project adds, or the refresh and adopt parts record, are the project's data, never an edit of the template. Nothing in the template can be lost, so the file is SAME and gets no sidecar.
   # The path stays literal on purpose: the plan has no per-file ownership column, and a rule read from the template (comments only) would also take registry-hosts.txt, which a refresh must keep comparing.
-  case "$dest" in .claude/release-age-exclude.txt)
+  case "$dest" in .claude/release-age-exclude.txt | .claude/security-fast-lane.txt)
     if ! grep -qvE '^[[:space:]]*(#|$)' -- "$srcf"; then add SAME "$dest" "$srcf" "$mode" "allow-list: the entries are yours"; continue; fi ;;
   esac
   # CHANGELOG.md is seeded once and then the project's running log: a present file is never an edit of the template.
@@ -1359,19 +1359,20 @@ if [ -f "$P/$CAF" ] && [ ! -L "$P/$CAF" ] && [ -f "$GEN/check-complexity-rule.sh
     else rm -f -- "$CAFT"; echo "FAILED   could not filter $CAF"; FAILED=1; NWLIST="$NWLIST $CAF(filter)"; fi
   fi
 fi
-# The toolchain part may add entries to the release-age allow-list: its record and base copy follow the file, so a second refresh and verify-harness.sh see it unchanged.
-RAE=.claude/release-age-exclude.txt
-if [ -f "$HJ" ] && [ -f "$P/$RAE" ] && [ ! -L "$P/$RAE" ] && grep -qF "\"$RAE\"" "$HJ" && ! cmp -s -- "$P/$RAE" "$P/$BASE/$RAE" 2>/dev/null; then
-  RAEL=$(mktemp "${TMPDIR:-/tmp}/hrefresh-rae.XXXXXX") || die "cannot create a temp file"
-  echo "$RAE" >"$RAEL"
-  # This run may have written the file from its template before the adopt or toolchain part appended to it: the plan row that maps it to the template would fail the "disk still equals the template" check in refresh_records, so the row goes (the project's own entries are what is recorded now).
-  RESX=$(mktemp "${TMPDIR:-/tmp}/hrefresh-resx.XXXXXX") || die "cannot create a temp file"
-  awk -F "$TAB" -v f="$RAE" '!(($1 == "ADD" || $1 == "REPLACE") && $2 == f)' "$RES" >"$RESX" && cat -- "$RESX" >"$RES"
-  rm -f -- "$RESX"
-  if write_file "$P/$RAE" "$P/$BASE/$RAE" "$(mode_of "$P/$RAE")" && (cd "$P" && refresh_records "$RAEL" "" "$STATE" keep); then :
-  else echo "FAILED   could not re-record $RAE"; FAILED=1; NWLIST="$NWLIST $RAE(record)"; fi
-  rm -f -- "$RAEL"
-fi
+# The toolchain part may add entries to the release-age allow-list, and the project adds security fast-lane lines: each record and base copy follow the file, so a second refresh and verify-harness.sh see it unchanged and the refresh commit is accepted.
+for RAE in .claude/release-age-exclude.txt .claude/security-fast-lane.txt; do
+  if [ -f "$HJ" ] && [ -f "$P/$RAE" ] && [ ! -L "$P/$RAE" ] && grep -qF "\"$RAE\"" "$HJ" && ! cmp -s -- "$P/$RAE" "$P/$BASE/$RAE" 2>/dev/null; then
+    RAEL=$(mktemp "${TMPDIR:-/tmp}/hrefresh-rae.XXXXXX") || die "cannot create a temp file"
+    echo "$RAE" >"$RAEL"
+    # This run may have written the file from its template before the adopt or toolchain part appended to it: the plan row that maps it to the template would fail the "disk still equals the template" check in refresh_records, so the row goes (the project's own entries are what is recorded now).
+    RESX=$(mktemp "${TMPDIR:-/tmp}/hrefresh-resx.XXXXXX") || die "cannot create a temp file"
+    awk -F "$TAB" -v f="$RAE" '!(($1 == "ADD" || $1 == "REPLACE") && $2 == f)' "$RES" >"$RESX" && cat -- "$RESX" >"$RES"
+    rm -f -- "$RESX"
+    if write_file "$P/$RAE" "$P/$BASE/$RAE" "$(mode_of "$P/$RAE")" && (cd "$P" && refresh_records "$RAEL" "" "$STATE" keep); then :
+    else echo "FAILED   could not re-record $RAE"; FAILED=1; NWLIST="$NWLIST $RAE(record)"; fi
+    rm -f -- "$RAEL"
+  fi
+done
 # The AGENTS.md line-1 marker is the schema floor the templates ship, not the plugin version (an older release stamped the plugin version into it). A complete run writes it under the protostar name, at the shipped value when the project's is older (a newer one is never downgraded); the rest of AGENTS.md stays the project's.
 if [ "$STATE" = complete ] && [ -f "$P/AGENTS.md" ] && [ ! -L "$P/AGENTS.md" ]; then
   atpl="${SHARED%/shared}/$STACK/template-agents/AGENTS.md"

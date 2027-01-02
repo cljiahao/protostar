@@ -249,6 +249,31 @@ check "H6 the run after that exits 0" 0 "$rc"
 check "H6 the run after that changes no byte" "$th" "$(treehash "$T/h6")"
 check "H6 your edit is untouched" 1 "$(grep -c '^## 1. Our purpose' "$T/h6/docs/CONSTITUTION.md")"
 
+echo "== H7 a security fast-lane line is project data: kept, not an edit, never recorded for good"
+FL=.claude/security-fast-lane.txt
+seed "$T/h7" || exit 1
+check "H7 a fresh seed holds the file, comments only" "yes 0" "$([ -f "$T/h7/$FL" ] && echo yes || echo no) $(grep -cvE '^[[:space:]]*(#|$)' "$T/h7/$FL" 2>/dev/null)"
+check "H7 the seeded manifest records the file" 1 "$(grep -c "\"path\": \"$FL\"" "$T/h7/.claude/harness.json")"
+line="left-pad@1.3.0 GHSA-7r86-cg39-jmmj 2099-01-01 a line the project added"
+printf '%s\n' "$line" >>"$T/h7/$FL"
+printf 'packages:\n  - "."\n\nminimumReleaseAge: 1440\nminimumReleaseAgeExclude:\n  - left-pad@1.3.0\n' >"$T/h7/pnpm-workspace.yaml"
+set_old_version "$T/h7"; commit "$T/h7" line
+out=$(run "$T/h7" --apply); rc=$?
+check "H7 the refresh exits 0" 0 "$rc"
+check "H7 the line is kept" 1 "$(grep -cxF -- "$line" "$T/h7/$FL")"
+absent "H7 the file is not reported as edited" "waits for merge  $FL" "$out"
+absent "H7 no sidecar for the file" "security-fast-lane.txt.protostar-new" "$out"
+check "H7 the dated entry is not recorded in the adoption list" 0 "$(grep -c 'left-pad' "$T/h7/.claude/release-age-exclude.txt")"
+check "H7 the manifest records the file as it is, so the refresh commit is accepted" 1 "$(grep -c "\"origin_hash\": \"$(sha "$T/h7/$FL")\", \"path\": \"$FL\"" "$T/h7/.claude/harness.json")"
+commit "$T/h7" refreshed; th=$(treehash "$T/h7")
+out=$(run "$T/h7" --apply); check "H7 the second run changes no byte" "$th" "$(treehash "$T/h7")"
+# an older project has no such file: the refresh adds it
+seed "$T/h8" || exit 1
+rm -f "$T/h8/.claude/security-fast-lane.txt"; sed -i.bak '/security-fast-lane/d' "$T/h8/.claude/harness.json" "$T/h8/.claude/seeded-paths.txt" && rm -f "$T/h8/.claude/harness.json.bak" "$T/h8/.claude/seeded-paths.txt.bak"
+set_old_version "$T/h8"; commit "$T/h8" older
+out=$(run "$T/h8" --apply); check "H7 an older project: the refresh exits 0" 0 "$?"
+check "H7 an older project: the file is added" yes "$([ -f "$T/h8/$FL" ] && echo yes || echo no)"
+
 echo "== J1 external CI: no CI template is re-added and no record is left to go missing"
 seed "$T/j1" || exit 1
 (cd "$T/j1" && rm -rf .github && sed -i.bak 's/^{$/{\n  "ci": "external",/' .claude/harness.json && rm -f .claude/harness.json.bak)
