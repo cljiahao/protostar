@@ -1496,6 +1496,21 @@ for v in PNPM_CONFIG_PNPMFILE=x.cjs pnpm_config_global_pnpmfile=x.cjs; do
   sc_pnpm env-hook
   envp 1 "env: $v in the gate's environment is refused" "$v"
 done
+# However pnpm is spelled or its line is punctuated, a config write is still one, and text after a "#" the shell reads as text still runs.
+for c in 'pnpm.exe config set minimumReleaseAge 0' 'pnpm.CMD config set trustLockfile true' 'PNPM config set -g trustLockfile true' \
+  '`which pnpm` config set -g trustLockfile true' '$PM config set trustLockfile true' '${PNPM:-pnpm} config set -g trustLockfile true' \
+  'pnpm -r --filter "a|b" config set -g trustLockfile true' 'pnpm config >/dev/null 2>&1 set -g trustLockfile true' \
+  "echo a'b # c'd && pnpm config set trustLockfile true" 'echo ${X:- #} && pnpm config set trustLockfile true' \
+  'echo `echo a # b` && pnpm config set trustLockfile true' 'echo a\ # && pnpm config set -g trustLockfile true' \
+  'pnpm --env-file ci.env -r --filter web install' 'pnpm --registry https://registry.npmjs.org --env-file=ci.env install'; do
+  run_line 1 "$c"
+done
+for c in 'pnpm --env-file=.env.test exec playwright install' 'pnpm --env-file=.env.test exec supabase link' \
+  'pnpm --env-file=.env.test run db:migrate -- --name add' "pnpm install --frozen-lockfile # don't pass --trust-lockfile here"; do
+  run_line 0 "$c"
+done
+envf 1 "a pnpmfile string holding a #" .pnpmfile.cjs 'const s=`a # b`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
+envf 1 "a pnpmfile line that starts with #" .pnpmfile.cjs 'const s=`\n# a`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
 # hook <expected exit> <label> <hook text>: a pnpmfile that the workspace file names.
 hook() {
   sc_pnpm env-hookfile
@@ -1505,6 +1520,7 @@ hook() {
   fp "$1" "env: $2"
 }
 hook 1 "a named pnpmfile that changes the wait" "module.exports={hooks:{updateConfig:(c)=>({...c,minimumReleaseAge:0})}}\n"
+hook 1 "a named pnpmfile with a # inside a string" 'const s=`a # b`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
 hook 0 "a named pnpmfile that leaves it alone" "module.exports={hooks:{readPackage:(p)=>p}}\n"
 sc_pnpm env-hookmissing
 printf 'pnpmfile: ci/none.cjs\n' >> "$D/pnpm-workspace.yaml"

@@ -8,7 +8,7 @@
 # Install commands checked: pnpm install, pip/uv pip install -r requirements.txt, uv sync. npm and yarn installs are not checked; the project uses pnpm.
 # Fails closed with one line on a CRLF pnpm-workspace.yaml, an exclude list or deprecated: value it cannot read, and any lockfile line naming another host. It reads the forms pnpm writes and a formatter keeps: plain or quoted top-level keys, no YAML escapes, complex keys or merge keys.
 # Will not catch: an install in a script file, Makefile or shell wrapper that a CI file only calls; npm and yarn installs (the project uses pnpm).
-# Will not catch: a setting made only in a developer's shell or global pnpm config, on a CI settings page or in a file the gate does not read (a script file, Makefile, Compose, devcontainer or env file, XDG_CONFIG_HOME pointing at a committed config.yaml); a step that rewrites pnpm-workspace.yaml at run time; a name put together at run time, written with escapes or a command split over lines without a backslash; a pnpmfile from configDependencies.
+# Will not catch: a setting made only in a developer's shell or global pnpm config, on a CI settings page or in a file the gate does not read (a script file, Makefile, Compose, devcontainer or env file, XDG_CONFIG_HOME pointing at a committed config.yaml); a step that rewrites pnpm-workspace.yaml at run time; a name put together at run time, written with escapes, a command split over lines without a backslash, or a pnpm run through a variable with options between `set` and the setting; a pnpmfile from configDependencies.
 # Will not catch in the fast lane (the check is offline and looks no advisory up): an advisory id that is real but unrelated or does not affect the project; a malicious release that looks like a fix; a project whose CI does not run ci-gates.sh, where the pull request review is the only control.
 set -uo pipefail
 
@@ -273,16 +273,17 @@ env_mentions() {
       if (rest == "" || rest ~ /^[ \t,;&|}]/ || rest ~ ("^[\"" sq "]([] \t,;&|}]|$)")) return v
       return "?"
     }
-    # A trailing comment is cut only when it holds no quote, so that a "#" inside a string that closes later on the line never hides what follows it.
-    function uncomment(s,   i, c, q, rest) {
+    # A trailing comment is cut only when nothing after "#" could close a quote, substitution or expansion opened before it, so a "#" that the shell reads as text never hides what follows.
+    function uncomment(s,   i, c, q, rest, escaped, apostrophe) {
       for (i = 1; i <= length(s); i++) {
         c = substr(s, i, 1)
-        if (c == "\\") { i++; continue }
+        if (c == "\\") { i++; escaped = i; continue }
         if (q != "") { if (c == q) q = ""; continue }
-        if (c == sq && substr(s, i - 1, 3) ~ ("^[A-Za-z]" sq "[A-Za-z]")) continue
+        if (c == sq && substr(s, i - 1, 3) ~ ("^[A-Za-z]" sq "[A-Za-z]")) { apostrophe = 1; continue }
         if (c == "\"" || c == sq) { q = c; continue }
-        if (c == "#" && i > 1 && substr(s, i - 1, 1) ~ /[ \t]/) {
+        if (c == "#" && i > 1 && escaped != i - 1 && substr(s, i - 1, 1) ~ /[ \t]/) {
           rest = substr(s, i)
+          if (rest ~ /[`}]/ || (apostrophe && index(rest, sq))) return s
           gsub("[A-Za-z]" sq "[A-Za-z]", "", rest)
           return (index(rest, "\"") || index(rest, sq)) ? s : substr(s, 1, i - 1)
         }
@@ -306,23 +307,51 @@ env_mentions() {
         else if (name ~ /pnpmfile/ && (word == "--" || word == "--config.")) v = "?"
         else if (name == "ignoreworkspace") v = (t ~ /^=false/) ? "" : "?"
         else if (word == "--config." || word == "--") v = value(t, 0)
-        else if (word == "" && t ~ /^[ \t]*[=:]/) v = value(t, 0)
+        else if (word != "") continue
+        else if (head ~ ("(^|[ \t])set[ \t]+(--[a-z=.-]+[ \t]+)*[\"" sq "]?$")) v = value(t, 1)
+        else if (t ~ /^[ \t]*[=:]/) v = value(t, 0)
         else continue
         if (name == "ignoreworkspace" && v == "") continue
         out(name, v)
       }
     }
     # One pnpm command, read token by token with quotes removed: config writes, and the flags that only mean something to pnpm.
-    function command(seg,   n, tok, i, j, t, k, v, verb, installs, envfile, running) {
+    # A separator inside quotes belongs to one argument.
+    function mask(s,   i, c, q, out_) {
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (q == "") { if (c == "\"" || c == sq) q = c }
+        else if (c == q) q = ""
+        else if (c ~ /[;&|]/) c = " "
+        out_ = out_ c
+      }
+      return out_
+    }
+    function commands(line,   n, seg, i) {
+      gsub("\"\"|" sq sq, "<empty>", line)
+      gsub("[\\\\\"" sq "]", "", line)
+      n = split(line, seg, /[;&|]/)
+      for (i = 1; i <= n; i++) command(seg[i])
+    }
+    function command(seg,   n, tok, i, j, t, k, v, verb, installs, decided, skip, envfile, running) {
       n = split(seg, tok, /[ \t,]+/)
       for (i = 1; i <= n; i++) {
-        t = tok[i]
+        t = tolower(tok[i])
+        sub(/[])}`]+$/, "", t)
+        sub(/^.*:-/, "", t)
         sub(/^.*[\/:{=(`[]/, "", t)
-        if (!running) { if (t ~ /^(pnpm|pn)([.]cmd|@[^ ]*)?[]})]*$/) running = 1; continue }
-        t = tok[i]; gsub(/^[[({]+|[])}]+$/, "", t)
+        if (t ~ /^(pnpm|pn)([.](cmd|exe)|@[^ ]*)?$/) { running = 1; decided = 0; skip = 0; continue }
+        if (!running) continue
+        t = tok[i]; gsub(/^[[({]+|[])}`]+$/, "", t)
         if (t == "set" || t == "delete") verb = t
-        if (t ~ /^(i|install|add|up|update|upgrade|it|install-test|ci|fetch|dedupe|prune|remove|rm|un|uni|uninstall|import|rebuild|link|dlx)$/) installs = 1
         if (t ~ /^--env-file(=|$)/) envfile = 1
+        # Only the subcommand says whether this installs. An unknown word may be the value of an option, so reading goes on past it.
+        if (!decided) {
+          if (skip) skip = 0
+          else if (t ~ /^(--env-file|--dir|--filter|--filter-prod|--reporter|--loglevel|--store-dir|--state-dir|--location|-C|-F)$/) skip = 1
+          else if (t ~ /^(i|install|add|up|update|upgrade|it|install-test|ci|fetch|dedupe|prune|remove|rm|un|uni|uninstall|import|rebuild|link|dlx)$/) { installs = 1; decided = 1 }
+          else if (t ~ /^(exec|run|run-script|test|t|tst|start|restart|node|config|c|set|get|delete|audit|list|ls|ll|why|store|outdated|publish|pack|env|setup|help|root|bin|licenses|approve-builds|--)$/) decided = 1
+        }
         if (verb == "") continue
         k = t; sub(/=.*/, "", k); sub(/^[.[]+/, "", k); sub(/[].[].*$/, "", k); k = norm(k)
         if (k !~ /^(minimumreleaseage(exclude|strict)?|trustlockfile|(global)?pnpmfile)$/) continue
@@ -339,21 +368,22 @@ env_mentions() {
       }
       if (envfile && installs) out("envfile", "?")
     }
-    function judge(line,   title, n, seg, i) {
-      line = uncomment(line)
+    function judge(line,   title) {
+      if (!any) line = uncomment(line)
       title = line ~ /^[ \t]*(-[ \t]+)?(name|displayName|description):[ \t]/
       mentions(line, title)
       if (title || any) return
-      gsub("\"\"|" sq sq, "<empty>", line)
-      gsub("[\\\\\"" sq "]", "", line)
-      n = split(line, seg, /[;&|]/)
-      for (i = 1; i <= n; i++) command(seg[i])
+      # ">&" and "&>" redirect, they do not end a command.
+      gsub(/[0-9]*>&[0-9-]*|&>+/, " ", line)
+      # Read both ways, so that neither a quoted separator nor a stray quote hides a command.
+      commands(line)
+      commands(mask(line))
     }
     { sub(/\r$/, "") }
-    /^[ \t]*(#|\/\/|\*)/ { next }
+    /^[ \t]*(\/\/|\*)/ || (!any && /^[ \t]*#/) { next }
     {
       if (held == "") start = NR
-      line = held uncomment($0); held = ""
+      line = held (any ? $0 : uncomment($0)); held = ""
       if (line ~ /\\[ \t]*$/) { sub(/\\[ \t]*$/, " ", line); held = line; next }
       judge(line)
     }
