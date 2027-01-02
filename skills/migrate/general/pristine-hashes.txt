@@ -265,6 +265,7 @@ ca75fed5925fa18852d22896420d6ab0c7dd3a628e070b6af52aa0b66149ee65	8.0.0	scripts/c
 42c99b7c6a9056fc6d4a8ffc6db4577dd76bf22111d5ec0b83006c4ed97f37ba	8.0.0	scripts/check-dockerfile.sh
 457d89bc46af47dc811e3b83245200a5b392524071dd1c09d6d667546325abfa	9.0.0	scripts/check-dockerfile.sh
 f2eaa4de34069c5f4ed258fdf550e0489232288bbf4d2bd7cb15c5f6a6879d2e	8.1.0	scripts/check-dockerfile.sh
+06e91b118d7c20e074ab5975985152d31f6f5bb24f0e0b1aaff3129bf097d961	9.0.3	scripts/check-docs.sh
 550e3f478f589a5f2e4d20d9b39655a32aacfd75befbd11a6c19b362cd79ebf2	8.1.0	scripts/check-docs.sh
 afe420bf0134c63cb1e327588cdf781b29eb1139f16addf9e334784e1491f26d	8.0.0	scripts/check-docs.sh
 c5bda72e4f4c1d4f80f24be276fbfe43f5934d387e94c4d0087e6cd48058b130	8.0.0	scripts/check-dup-literals.py
