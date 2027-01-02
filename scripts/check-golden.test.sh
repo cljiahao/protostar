@@ -583,6 +583,11 @@ for stack in nestjs nextjs vite-react fastapi; do
     host=""; [[ $part == ci ]] && host=github
     TC_STACK=$stack TC_PART=$part TC_CI=$host bash "$REPO_ROOT/skills/scaffold/shared/tc-copy.sh" "$p" > "$T/tc.log" 2>&1 || { echo "FAIL: tc-copy $stack $part: $(tail -3 "$T/tc.log")"; FAIL=$((FAIL + 1)); }
   done
+  # the guide fills the name placeholders; these are the values the golden holds, so no formatter is needed
+  for f in "$p/package.json" "$p/AGENTS.md"; do
+    [[ -f "$f" ]] || continue
+    sed -e 's/__TC_PROJECT_NAME__/PROJECT_NAME_PLACEHOLDER/g' -e 's/__TC_PROJECT_TITLE__/[Project Name]/g' "$f" > "$T/filled" && cat "$T/filled" > "$f"
+  done
   case $stack in
     vite-react) printf '// brand\n' >> "$p/src/components/widgets/brand-text.tsx" ;;
     fastapi) printf 'EXTRA_SETTING=1\n' >> "$p/.env.example" ;;
