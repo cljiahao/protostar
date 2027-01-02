@@ -10,6 +10,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [9.0.3] — 2027-01-02
+
+### Added
+- A guide for speeding up a kept CI pipeline, `skills/migrate/general/ci-speed.md`; a harness refresh apply now names it for a project-owned CI file, and names `agents-trim.sh` when `AGENTS.md` is over the lean target.
+
+### Changed
+- The released-hash list of the harness refresh holds the files seeded by 9.0.2.
+
+### Fixed
+- `check-docs.sh` no longer fails with "outside the project" on Windows when a native program such as lefthook starts Git Bash with `PWD=C:/...`, and it accepts a drive-letter file argument.
+- Scaffold Verify no longer reports a false mismatch on a correctly generated project: `check-golden.sh --tree` compares each
+  template file as the stack receives it (`# tc-only:` blocks resolved), formats `knip.jsonc` before comparing, and accepts
+  the guide's own edits to the Vite wordmark and the FastAPI env example.
+
+---
+
 ## [9.0.2] — 2026-12-28
 
 ### Added
