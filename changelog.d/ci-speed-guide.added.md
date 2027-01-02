@@ -1,0 +1,1 @@
+- A guide for speeding up a kept CI pipeline, `skills/migrate/general/ci-speed.md`; a harness refresh apply now names it for a project-owned CI file, and names `agents-trim.sh` when `AGENTS.md` is over the lean target.
