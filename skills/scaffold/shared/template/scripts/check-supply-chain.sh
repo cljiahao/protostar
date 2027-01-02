@@ -8,7 +8,7 @@
 # Install commands checked: pnpm install, pip/uv pip install -r requirements.txt, uv sync. npm and yarn installs are not checked; the project uses pnpm.
 # Fails closed with one line on a CRLF pnpm-workspace.yaml, an exclude list or deprecated: value it cannot read, and any lockfile line naming another host. It reads the forms pnpm writes and a formatter keeps: plain or quoted top-level keys, no YAML escapes, complex keys or merge keys.
 # Will not catch: an install in a script file, Makefile or shell wrapper that a CI file only calls; npm and yarn installs (the project uses pnpm).
-# Will not catch: a setting made only in a developer's shell or global pnpm config, on a CI settings page or in a file the gate does not read (a script file, Makefile, Compose, devcontainer or env file, XDG_CONFIG_HOME pointing at a committed config.yaml); a step that rewrites pnpm-workspace.yaml at run time; a name put together at run time, written with escapes or a command split over lines without a backslash; a command substitution after a `#` inside a heredoc or a multi-line string is not seen; a pnpm run through a variable (`$PM`) is not seen, except a `set` or `config set` with only `--name` or `--name=value` options before the setting, or a flag that names a wait or pnpmfile setting or is `--ignore-workspace`; a pnpmfile from configDependencies.
+# Will not catch: a setting made only in a developer's shell or global pnpm config, on a CI settings page or in a file the gate does not read (a script file, Makefile, Compose, devcontainer or env file, XDG_CONFIG_HOME pointing at a committed config.yaml); a step that rewrites pnpm-workspace.yaml at run time; a name put together at run time, written with escapes or a command split over lines without a backslash; a backtick substitution on a heredoc or multi-line string line that starts with `#`; `up` or `rm` with `--env-file` through a variable (`$PM --env-file x up`, which is also how docker compose is called); a pnpmfile from configDependencies.
 # Will not catch in the fast lane (the check is offline and looks no advisory up): an advisory id that is real but unrelated or does not affect the project; a malicious release that looks like a fix; a project whose CI does not run ci-gates.sh, where the pull request review is the only control.
 set -uo pipefail
 
@@ -283,7 +283,7 @@ env_mentions() {
         if (c == "\"" || c == sq) { q = c; continue }
         if (c == "#" && i > 1 && escaped != i - 1 && substr(s, i - 1, 1) ~ /[ \t]/) {
           rest = substr(s, i)
-          if (rest ~ /[`}]/ || (apostrophe && index(rest, sq))) return s
+          if (rest ~ /[`}]|[$][(]/ || (apostrophe && index(rest, sq))) return s
           gsub("[A-Za-z]" sq "[A-Za-z]", "", rest)
           return (index(rest, "\"") || index(rest, sq)) ? s : substr(s, 1, i - 1)
         }
@@ -333,15 +333,28 @@ env_mentions() {
       n = split(line, seg, /[;&|]/)
       for (i = 1; i <= n; i++) command(seg[i])
     }
-    function command(seg,   n, tok, i, j, t, k, v, verb, installs, decided, skip, envfile, running) {
+    # A shell variable standing where the command goes may hold pnpm. Only the words a shell or a file format puts before a command leave that place open.
+    function expands(w) {
+      sub(/^([[({]|[A-Za-z0-9_.-]+:)+/, "", w)
+      return w ~ /^([$][A-Za-z_][A-Za-z0-9_]*|[$][{][A-Za-z_][A-Za-z0-9_]*([:=?+-][^}]*)?[}])$/
+    }
+    function before_command(w) {
+      return w == "" || w ~ /^(-.*|.*:|[({!]+|[A-Za-z_][A-Za-z0-9_]*=.*|[0-9]+[smhd]?|RUN|CMD|ENTRYPOINT|then|do|else|elif|if|while|until|sudo|exec|time|timeout|env|command|nohup)$/
+    }
+    function command(seg,   n, tok, i, j, t, k, v, verb, installs, decided, skip, envfile, running, open, variable, loose) {
       n = split(seg, tok, /[ \t,]+/)
+      open = 1
       for (i = 1; i <= n; i++) {
         t = tolower(tok[i])
         sub(/[])}`]+$/, "", t)
         sub(/^.*:-/, "", t)
         sub(/^.*[\/:{=(`[]/, "", t)
-        if (t ~ /^(pnpm|pn)([.](cmd|exe)|@[^ ]*)?$/) { running = 1; decided = 0; skip = 0; continue }
-        if (!running) continue
+        if (t ~ /^(pnpm|pn)([.](cmd|exe)|@[^ ]*)?$/) { running = 1; decided = 0; skip = 0; variable = 0; continue }
+        if (!running) {
+          if (open && expands(tok[i])) { running = 1; variable = 1 }
+          else if (open) open = before_command(tok[i])
+          continue
+        }
         t = tok[i]; gsub(/^[[({]+|[])}`]+$/, "", t)
         if (t == "set" || t == "delete") verb = t
         if (t ~ /^--env-file(=|$)/) envfile = 1
@@ -349,8 +362,15 @@ env_mentions() {
         if (!decided) {
           if (skip) skip = 0
           else if (t ~ /^(--env-file|--dir|--filter|--filter-prod|--reporter|--loglevel|--store-dir|--state-dir|--location|-C|-F)$/) skip = 1
+          # Through a variable, "up" and "rm" are as likely docker compose, and the first plain word is the subcommand unless an option may have taken it.
+          else if (variable && t ~ /^(up|rm)$/) decided = 1
           else if (t ~ /^(i|install|add|up|update|upgrade|it|install-test|ci|fetch|dedupe|prune|remove|rm|un|uni|uninstall|import|rebuild|link|dlx)$/) { installs = 1; decided = 1 }
           else if (t ~ /^(exec|run|run-script|test|t|tst|start|restart|node|config|c|set|get|delete|audit|list|ls|ll|why|store|outdated|publish|pack|env|setup|help|root|bin|licenses|approve-builds|--)$/) decided = 1
+          else if (variable) {
+            if (t ~ /^-/) loose = !index(t, "=")
+            else if (loose) loose = 0
+            else decided = 1
+          }
         }
         if (verb == "") continue
         k = t; sub(/=.*/, "", k); sub(/^[.[]+/, "", k); sub(/[].[].*$/, "", k); k = norm(k)
@@ -378,9 +398,11 @@ env_mentions() {
       # Read both ways, so that neither a quoted separator nor a stray quote hides a command.
       commands(line)
       commands(mask(line))
+      # In JSON on one line, each value that follows a key starts a command of its own.
+      if (gsub(/[{,][ \t]*"[^"]*"[ \t]*:/, ";", line)) commands(line)
     }
     { sub(/\r$/, "") }
-    /^[ \t]*(\/\/|\*)/ || (!any && /^[ \t]*#/) { next }
+    /^[ \t]*(\/\/|\*)/ || (!any && /^[ \t]*#/ && !/[$][(]/) { next }
     {
       if (held == "") start = NR
       line = held (any ? $0 : uncomment($0)); held = ""

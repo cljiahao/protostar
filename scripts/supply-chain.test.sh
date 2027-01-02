@@ -1514,6 +1514,34 @@ done
 envf 1 "a pnpmfile string holding a #" .pnpmfile.cjs 'const s=`a # b`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
 # shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
 envf 1 "a pnpmfile line that starts with #" .pnpmfile.cjs 'const s=`\n# a`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
+# A variable standing where the command goes is read as pnpm; as an argument it is not.
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+for c in '$PM config delete minimumReleaseAge' '$PM config -g set trustLockfile true' '$PM --env-file ci.env install --frozen-lockfile' \
+  '"$PM" config delete minimumReleaseAge' 'cd app && $PM config delete minimumReleaseAge' 'CI=1 sudo "${PM}" --env-file=ci.env i' \
+  '$PM --registry https://r.example --env-file ci.env install'; do
+  run_line 1 "$c"
+done
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+for c in '$CMD install' '$DOCKER run --env-file x image' '"$HELM" install' '$DOCKER compose --env-file .env up -d' '$COMPOSE --env-file .env up' \
+  'echo $PM config delete minimumReleaseAge' './deploy.sh "$PM" --env-file ci.env install' '$PM --env-file .env.test exec playwright install' \
+  'pnpm install --frozen-lockfile # see $(date)'; do
+  run_line 0 "$c"
+done
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+envf 1 "a variable command in package.json" package.json '{"name":"x","scripts":{"a":"ls","i":"$PM config delete minimumReleaseAge"}}\n'
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+envf 0 "variables in package.json that change nothing" package.json '{"name":"x","scripts":{"a":"$CMD install","b":"$DOCKER run --env-file x image"}}\n'
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+envf 1 "a variable command in exec form" Dockerfile 'RUN ["$PM", "config", "delete", "minimumReleaseAge"]\n'
+# "#" does not stop a $( ) inside a heredoc or a multi-line string.
+# block <expected exit> <label> <first line> <second line> <third line>: one multi-line workflow step.
+block() { envf "$1" "$2" "$WF" "      - run: |\n          $3\n          $4\n          $5\n"; }
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+block 1 "a substitution after # in a heredoc" 'cat <<EOF' 'x # $(pnpm config set trustLockfile true)' EOF
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+block 1 "a substitution on a heredoc line that starts with #" 'cat <<EOF' '# $(pnpm config set trustLockfile true)' EOF
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
+block 1 "a substitution after # in a multi-line string" 'echo "a' 'b # $(pnpm config set trustLockfile true)' '"'
 # hook <expected exit> <label> <hook text>: a pnpmfile that the workspace file names.
 hook() {
   sc_pnpm env-hookfile
