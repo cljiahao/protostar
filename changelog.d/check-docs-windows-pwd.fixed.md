@@ -1,1 +1,0 @@
-- `check-docs.sh` no longer fails with "outside the project" on Windows when a native program such as lefthook starts Git Bash with `PWD=C:/...`, and it accepts a drive-letter file argument.
