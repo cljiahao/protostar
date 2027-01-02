@@ -1095,5 +1095,127 @@ flmk fl_tab - "# a\ttab ~ !\n"
 flrun fl_tab main
 check 0 "$EC" "fast lane: tab and printable ASCII in a comment are clean ($OUT)"
 
+# The attribute can differ between the checkout, the index and HEAD. The checkout keeps a .gitattributes without it, so git does not fall back to the index.
+flattr fl_wte_head working-tree-encoding=ISO-8859-1 "# only a comment\n"
+: > "$T/fl_wte_head/.gitattributes"
+git -C "$T/fl_wte_head" add .gitattributes
+flrun fl_wte_head main
+check "1 1" "$EC $(flsay "UNREADABLE $FL")" "fast lane: a committed attribute the index and checkout drop is unreadable ($OUT)"
+flmk fl_wte_index - "# only a comment\n"
+printf '%s working-tree-encoding=ISO-8859-1\n' "$FL" > "$T/fl_wte_index/.gitattributes"
+git -C "$T/fl_wte_index" add .gitattributes
+: > "$T/fl_wte_index/.gitattributes"
+flrun fl_wte_index main
+check "1 1" "$EC $(flsay "UNREADABLE $FL")" "fast lane: a staged attribute the checkout drops is unreadable ($OUT)"
+flattr fl_attr_other text "# only a comment\n"
+: > "$T/fl_attr_other/.gitattributes"
+flrun fl_attr_other main
+check 0 "$EC" "fast lane: another attribute that differs between checkout and HEAD is clean ($OUT)"
+
+# A linked .claude lists no fast-lane file of its own. The link is written into the index, so the probes do not need a file system with symlinks.
+# fllink <repo> <path> <target>
+fllink() {
+  local h
+  h=$(printf '%s' "$3" | git -C "$T/$1" hash-object -w --stdin)
+  git -C "$T/$1" update-index --add --cacheinfo "120000,$h,$2"
+}
+flsnap() { git -C "$T/$1" commit -q -m "$2" && git -C "$T/$1" checkout -q -- .; }
+# flbase <name>: commits what is staged to main and starts feat again from it.
+flbase() {
+  flsnap "$1" base-link
+  git -C "$T/$1" checkout -q -B main
+  git -C "$T/$1" checkout -q -B feat
+}
+fladd() {
+  mkdir -p "$T/$1/$(dirname "$2")"
+  printf '%b' "$3" > "$T/$1/$2"
+  git -C "$T/$1" add -- "$2"
+}
+flmk ln_base - -
+fladd ln_base shared/keep "x\n"
+fllink ln_base pkg/.claude ../shared
+flbase ln_base
+fladd ln_base shared/security-fast-lane.txt "$FL_OK\n"
+flsnap ln_base line
+flrun ln_base main
+check "1 1" "$EC $(flsay "UNREADABLE pkg/.claude")" "fast lane: a line behind a .claude link that the base has is refused ($OUT)"
+
+flmk ln_root - -
+git -C "$T/ln_root" mv .claude real
+fllink ln_root .claude real
+rm -rf "$T/ln_root/.claude"
+flbase ln_root
+fladd ln_root real/security-fast-lane.txt "$FL_OK\n"
+flsnap ln_root line
+flrun ln_root main
+check "1 1" "$EC $(flsay "UNREADABLE .claude")" "fast lane: a line behind a root .claude link is refused ($OUT)"
+
+flmk ln_head - -
+fladd ln_head shared/security-fast-lane.txt "$FL_OK\n"
+fllink ln_head pkg/.claude ../shared
+flsnap ln_head link
+flrun ln_head main
+check "1 1" "$EC $(flsay "UNREADABLE pkg/.claude")" "fast lane: a .claude link added with the line is refused ($OUT)"
+
+flmk ln_chain - -
+fladd ln_chain shared/security-fast-lane.txt "$FL_OK\n"
+fllink ln_chain mid shared
+fllink ln_chain pkg/.claude ../mid
+flsnap ln_chain chain
+flrun ln_chain main
+check "1 1" "$EC $(flsay "UNREADABLE pkg/.claude")" "fast lane: a chain of links is followed ($OUT)"
+
+for target in ../../outside ../nowhere; do
+  n=ln_out_${target##*/}
+  flmk "$n" - -
+  fllink "$n" pkg/.claude "$target"
+  flsnap "$n" link
+  flrun "$n" main
+  check "1 1" "$EC $(flsay "UNREADABLE pkg/.claude")" "fast lane: a .claude link to $target cannot be judged and is refused ($OUT)"
+done
+
+flmk ln_empty - -
+fladd ln_empty shared/keep "x\n"
+fllink ln_empty pkg/.claude ../shared
+flsnap ln_empty link
+flrun ln_empty main
+check 0 "$EC" "fast lane: a .claude link with no fast-lane file behind it is clean ($OUT)"
+
+flmk ln_sub - -
+git -C "$T/ln_sub" update-index --add --cacheinfo "160000,$(git -C "$T/ln_sub" rev-parse HEAD),pkg/.claude"
+git -C "$T/ln_sub" commit -q -m sub
+mkdir -p "$T/ln_sub/pkg/.claude"
+flrun ln_sub main
+check 0 "$EC" "fast lane: a .claude submodule that is not checked out is clean ($OUT)"
+printf '%s\n' "$FL_OK" > "$T/ln_sub/pkg/.claude/security-fast-lane.txt"
+flrun ln_sub main
+check "1 1" "$EC $(flsay "UNREADABLE pkg/.claude")" "fast lane: a .claude submodule holding the file is refused ($OUT)"
+
+# The file itself as something other than a regular file, on either side, and under another letter case.
+flmk ty_link - -
+fllink ty_link "$FL" elsewhere
+flsnap ty_link link
+flrun ty_link main
+check "1 1" "$EC $(flsay "UNREADABLE $FL")" "fast lane: a symlink at the file is unreadable ($OUT)"
+flmk ty_sub - -
+git -C "$T/ty_sub" update-index --add --cacheinfo "160000,$(git -C "$T/ty_sub" rev-parse HEAD),$FL"
+git -C "$T/ty_sub" commit -q -m sub
+flrun ty_sub main
+check "1 1" "$EC $(flsay "UNREADABLE $FL")" "fast lane: a submodule at the file is unreadable ($OUT)"
+flmk ty_baselink - -
+fllink ty_baselink "$FL" elsewhere
+flbase ty_baselink
+git -C "$T/ty_baselink" rm -q --cached "$FL"
+rm -f "$T/ty_baselink/$FL"
+fladd ty_baselink "$FL" "$FL_OK\n"
+flsnap ty_baselink file
+flrun ty_baselink main
+check "1 1" "$EC $(flsay "WEAKENED $FL")" "fast lane: a line replacing a base symlink is judged as added ($OUT)"
+flmk ty_case - -
+fladd ty_case .Claude-sub/.Claude/Security-Fast-Lane.txt "$FL_OK\n"
+flsnap ty_case case
+flrun ty_case main
+check "1 1" "$EC $(flsay "WEAKENED .Claude-sub/.Claude/Security-Fast-Lane.txt")" "fast lane: another letter case is judged ($OUT)"
+
 echo "gate-ratchet.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

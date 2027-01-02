@@ -3,10 +3,12 @@
 # Reads config and lockfiles only: no network, no .env. Usage: bash scripts/check-supply-chain.sh
 # Standard: lockfile packages come from the public registry (or a host in .claude/registry-hosts.txt); pnpm minimumReleaseAge is set to at least a day;
 # minimumReleaseAgeExclude is an allow-list: plain package names that .claude/release-age-exclude.txt lists, or one exact version with a dated security line in .claude/security-fast-lane.txt; install scripts stay off unless allowBuilds lists the package;
+# no trustLockfile or minimumReleaseAgeStrict: false, and no pnpm_config_ variable, --config flag, `pnpm config set` or pnpmfile in this run, a CI file, a Dockerfile, package.json, a lefthook file or .claude/settings.json weakens that wait;
 # CI installs are frozen; requirements.txt is pinned and hashed; a uv.lock lists what pyproject.toml declares; every Dependabot entry has a cooldown of at least 7 days.
 # Install commands checked: pnpm install, pip/uv pip install -r requirements.txt, uv sync. npm and yarn installs are not checked; the project uses pnpm.
 # Fails closed with one line on a CRLF pnpm-workspace.yaml, an exclude list or deprecated: value it cannot read, and any lockfile line naming another host. It reads the forms pnpm writes and a formatter keeps: plain or quoted top-level keys, no YAML escapes, complex keys or merge keys.
 # Will not catch: an install in a script file, Makefile or shell wrapper that a CI file only calls; npm and yarn installs (the project uses pnpm).
+# Will not catch: a setting made only in a developer's shell or global pnpm config, on a CI settings page or in a file the gate does not read (a script file, Makefile, Compose or devcontainer file, XDG_CONFIG_HOME pointing at a committed config.yaml), a name put together at run time or written with escapes, and a pnpmfile from configDependencies or the pnpmfile setting.
 # Will not catch in the fast lane (the check is offline and looks no advisory up): an advisory id that is real but unrelated or does not affect the project; a malicious release that looks like a fix; a project whose CI does not run ci-gates.sh, where the pull request review is the only control.
 set -uo pipefail
 
@@ -228,6 +230,101 @@ $fl_entries
 FL_LEFT
 }
 
+# Settings that override or switch off the wait can reach pnpm without a change to pnpm-workspace.yaml: PNPM_CONFIG_<KEY> or pnpm_config_<key> variables, --config.<key> and --trust-lockfile flags, `pnpm config set`, a pnpmfile and a redirected workspace folder. One rule covers them: a name is compared with its case, "-" and "_" removed, and every place it is set must hold a value that cannot shorten the wait. npm_config_ settings are ignored by pnpm, the workspace folder apart.
+# env_setting_ok <name> <value> <minutes the wait must keep>: true only for a value that cannot shorten the wait. An empty value is unset to pnpm.
+env_setting_ok() {
+  local v=$2
+  v=${v#"${v%%[![:space:]]*}"}
+  v=${v%"${v##*[![:space:]]}"}
+  [ -n "$v" ] || return 0
+  case "$1" in
+    minimumreleaseage)
+      case "$v" in *[!0-9]*) return 1 ;; esac
+      [ "$v" -ge "$3" ] 2> /dev/null ;;
+    minimumreleaseageexclude) [ "$v" = '[]' ] ;;
+    minimumreleaseagestrict) [ "$v" = true ] ;;
+    trustlockfile) [ "$v" = false ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# env_mentions <file> <any>: "line<TAB>name<TAB>value" for each place outside a comment line that sets one of those names. A value that cannot be read in place (none follows, it is on the next line, or text is glued to it) is "?", which env_setting_ok refuses. A bare name counts only where a value is assigned to it, so prose passes. With <any> = 1 every mention is "?".
+env_mentions() {
+  awk -v sq="'" -v any="$2" '
+    function value(t, spaced,   c, j, v, rest) {
+      if (t ~ /^[ \t]*[=:]/) {
+        c = t; sub(/^[ \t]*/, "", c); c = substr(c, 1, 1)
+        sub(/^[ \t]*[=:][ \t]*/, "", t)
+        if (t == "") return c == "=" ? "" : "?"
+      } else if (spaced && t ~ /^[ \t]+/) {
+        sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+      } else return "?"
+      c = substr(t, 1, 1)
+      if (c == "\"" || c == sq) {
+        j = index(substr(t, 2), c)
+        if (!j) return "?"
+        v = substr(t, 2, j - 1); rest = substr(t, j + 2)
+      } else {
+        match(t, "^[^ \t,;&|}\"" sq "]*")
+        v = substr(t, 1, RLENGTH); rest = substr(t, RLENGTH + 1)
+      }
+      if (rest == "" || rest ~ /^[ \t,;&|}]/ || rest ~ ("^[\"" sq "]([] \t,;&|}]|$)")) return v
+      return "?"
+    }
+    { sub(/\r$/, "") }
+    /^[ \t]*(#|\/\/|\*)/ { next }
+    {
+      low = tolower($0); from = 1
+      while (match(substr(low, from), /minimum[-_]?release[-_]?age([-_]?(exclude|strict))?|trust[-_]?lockfile|workspace[-_]?dir/)) {
+        at = from + RSTART - 1; len = RLENGTH; from = at + len
+        if (substr(low, from, 1) ~ /[a-z0-9_-]/) continue
+        name = substr(low, at, len); gsub(/[-_]/, "", name)
+        head = substr(low, 1, at - 1); word = ""
+        if (match(head, /[a-z0-9_.-]+$/)) { word = substr(head, RSTART); head = substr(head, 1, RSTART - 1) }
+        if (name == "workspacedir" && word != "pnpm_config_" && word != "npm_config_") continue
+        if (any) { print NR "\t" name "\t?"; continue }
+        t = substr($0, from); sub("^[\"" sq "]", "", t)
+        if (word == "pnpm_config_" || name == "workspacedir") v = value(t, head ~ /^[ \t]*env[ \t]+$/)
+        else if (word == "--config." || word == "--") v = value(t, 0)
+        else if (word != "") continue
+        else if (head ~ ("(^|[ \t])set[ \t]+(--[a-z=.-]+[ \t]+)*[\"" sq "]?$")) v = value(t, 1)
+        else if (t ~ /^[ \t]*[=:]/) v = value(t, 0)
+        else continue
+        print NR "\t" name "\t" v
+      }
+    }
+  ' "$1"
+}
+
+env_refusal() {
+  bad "$1 sets $2, which overrides pnpm-workspace.yaml and can end the release-age wait. Remove it; only $fast_lane may let a version skip the wait."
+}
+
+# release_age_env <minutes the wait must keep>
+release_age_env() {
+  local need=$1 name key f any found n val here
+  here=$(pwd -P)
+  for name in $(compgen -e | grep -iE '^(pnpm_config_(minimum_release_age(_exclude|_strict)?|trust_lockfile|workspace_dir)|npm_config_workspace_dir)$'); do
+    val=${!name}
+    key=$(printf '%s' "${name#*_*_}" | tr '[:upper:]' '[:lower:]' | tr -d '_')
+    # A workspace folder that is this one changes nothing.
+    if [ "$key" = workspacedir ] && [ -n "$val" ] && [ "$(cd "$val" 2> /dev/null && pwd -P)" = "$here" ]; then continue; fi
+    env_setting_ok "$key" "$val" "$need" || env_refusal "the environment of this run" "$name"
+  done
+  for f in .github/workflows/*.yml .github/workflows/*.yaml .github/actions/*/action.yml .github/actions/*/action.yaml azure-pipelines*.yml azure-pipelines/*.yml Dockerfile Dockerfile.* *.Dockerfile package.json lefthook.yml lefthook.yaml .lefthook.yml .lefthook.yaml .lefthook/* .lefthook/*/* .claude/settings.json .pnpmfile.cjs .pnpmfile.mjs; do
+    [ -f "$f" ] || continue
+    any=0
+    case "$f" in .pnpmfile.*) any=1 ;; esac
+    found=$(env_mentions "$f" "$any") || { bad "$f cannot be read, so its pnpm settings cannot be checked. Restore it as a readable text file."; continue; }
+    while IFS="$tab" read -r n key val; do
+      [ -n "$n" ] || continue
+      env_setting_ok "$key" "$val" "$need" || env_refusal "$f:$n" "$key"
+    done <<ENV_FOUND
+$found
+ENV_FOUND
+  done
+}
+
 pnpm_settings() {
   local ws=pnpm-workspace.yaml v wsl
   if [ ! -f package.json ]; then
@@ -249,6 +346,8 @@ pnpm_settings() {
     *) if [ "$v" -lt 1440 ]; then bad "$ws sets minimumReleaseAge to $v minutes; the floor is 1440 (1 day). Restore 'minimumReleaseAge: 10080'."; fi ;;
   esac
   release_age_exclude "$ws"
+  case "$v" in '' | *[!0-9]*) v=1440 ;; esac
+  release_age_env "$v"
   if ! printf '%s\n' "$wsl" | grep -E '^allowBuilds:' >/dev/null; then
     bad "$ws has no 'allowBuilds:' map. Dependency install scripts stay off unless a package is listed there with true; add 'allowBuilds:' and list only the packages that need a build."
   fi
@@ -257,6 +356,12 @@ pnpm_settings() {
   fi
   if printf '%s\n' "$wsl" | grep -E "^strictDepBuilds:[[:space:]]*${q}[Ff][Aa][Ll][Ss][Ee]" >/dev/null; then
     bad "$ws sets strictDepBuilds: false, which hides unreviewed install scripts. Remove it so an unlisted build script fails the install."
+  fi
+  if printf '%s\n' "$wsl" | grep -E '^trustLockfile:' | grep -vE "^trustLockfile:[[:space:]]*${q}false${q}[[:space:]]*(#.*)?$" >/dev/null; then
+    bad "$ws sets trustLockfile, which skips the release-age check of a frozen install. Remove it."
+  fi
+  if printf '%s\n' "$wsl" | grep -E '^minimumReleaseAgeStrict:' | grep -vE "^minimumReleaseAgeStrict:[[:space:]]*${q}true${q}[[:space:]]*(#.*)?$" >/dev/null; then
+    bad "$ws sets minimumReleaseAgeStrict to something other than true, which lets pnpm install a version that is too new when no older one matches. Remove it."
   fi
   if printf '%s\n' "$wsl" | grep -E "^ignoreScripts:[[:space:]]*${q}[Ff][Aa][Ll][Ss][Ee]" >/dev/null; then
     bad "$ws sets ignoreScripts: false. Remove it; the allowBuilds map is the only place to allow a build."

@@ -1384,5 +1384,104 @@ for bytes in '# c\n# n\xe2\x80\xa8x\n' '# c\nminimatch@11.0.25 '"$GID $IN7"' caf
   check 1 "$EC" "fast lane: --check-fast-lane refuses it too ($bytes)"
   rm -rf "$D"
 done
+# ── pnpm_config_ settings that override pnpm-workspace.yaml ───────────────────
+# envp <expected exit> <label> <NAME=VALUE>: the gate with one variable in its own environment.
+envp() {
+  local ec=$1 label=$2
+  OUT=$(cd "$D" && env -u CI -u TF_BUILD -u GITHUB_ACTIONS "$3" PATH="$NOHL:$PATH" bash "$SC/check-supply-chain.sh" 2>&1)
+  check "$ec" "$?" "$label ($OUT)"
+}
+sc_pnpm env-process
+for v in pnpm_config_minimum_release_age=0 PNPM_CONFIG_MINIMUM_RELEASE_AGE=0 Pnpm_Config_Minimum_Release_Age=0 'pnpm_config_minimum_release_age= 0' \
+  pnpm_config_minimum_release_age=10079 pnpm_config_minimum_release_age=abc 'pnpm_config_minimum_release_age_exclude=["*"]' \
+  'PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE=["minimatch"]' pnpm_config_minimum_release_age_strict=false PNPM_CONFIG_TRUST_LOCKFILE=true; do
+  envp 1 "env: $v in the gate's environment is refused" "$v"
+  has "pnpm-workspace.yaml" "$OUT" "env: $v: message"
+done
+for v in pnpm_config_minimum_release_age=10080 pnpm_config_minimum_release_age=20000 pnpm_config_minimum_release_age= 'pnpm_config_minimum_release_age_exclude=[]' \
+  pnpm_config_minimum_release_age_strict=true pnpm_config_trust_lockfile=false npm_config_minimum_release_age=0 \
+  pnpm_config_minimum_release_age_ignore_missing_time=false pnpm_config_verify_deps_before_run=false; do
+  envp 0 "env: $v in the gate's environment passes" "$v"
+done
+# envf <expected exit> <label> <path> <text as printf %b>
+envn=0
+envf() {
+  envn=$((envn + 1))
+  sc_pnpm "env-file-$envn"
+  if [ "$3" = package.json ]; then printf '%b' "$4" > "$D/$3"; else
+    mkdir -p "$(dirname "$D/$3")"
+    printf '%b' "$4" > "$D/$3"
+  fi
+  fp "$1" "env: $2"
+}
+WF=.github/workflows/ci.yml
+A=pnpm_config_minimum_release_age
+U=PNPM_CONFIG_MINIMUM_RELEASE_AGE
+envf 1 "a workflow env block" "$WF" "env:\n  $U: 0\n"
+has "$WF:2" "$OUT" "env: the message names the file and line"
+envf 1 "a quoted workflow value" "$WF" "env:\n  \"$A\": \"0\"\n"
+envf 1 "a flow mapping" "$WF" "env: { $A: 0 }\n"
+envf 1 "a value on the next line" "$WF" "env:\n  $A:\n    0\n"
+envf 1 "a block scalar value" "$WF" "env:\n  $A: >-\n    0\n"
+envf 1 "a value from an expression" "$WF" "env:\n  $A: \${{ vars.AGE }}\n"
+envf 1 "a write to GITHUB_ENV" "$WF" "      - run: echo \"$U=0\" >> \"\$GITHUB_ENV\"\n"
+envf 1 "an inline assignment" "$WF" "      - run: $A=0 pnpm install --frozen-lockfile\n"
+envf 1 "an export" "$WF" "      - run: export $A=\"0\"\n"
+envf 1 "a second assignment on one line" "$WF" "      - run: $A=10080 $A=0 pnpm install --frozen-lockfile\n"
+envf 1 "a value glued after quotes" "$WF" "      - run: $A=\"\"0 pnpm install --frozen-lockfile\n"
+envf 1 "a PowerShell assignment" "$WF" "      - run: \$env:$U = '0'\n"
+envf 1 "an Azure name and value pair" azure-pipelines.yml "variables:\n  - name: $U\n    value: 0\n"
+envf 1 "a Dockerfile ENV" Dockerfile "ENV $A=0\n"
+envf 1 "a Dockerfile ENV in the space form" Dockerfile "ENV $A 0\n"
+envf 1 "a Dockerfile ARG with no value" Dockerfile "ARG $U\n"
+envf 1 "another Dockerfile" Dockerfile.build "ENV CI=1 $A=0\n"
+envf 1 "a package.json script" package.json "{\"name\":\"x\",\"scripts\":{\"i\":\"$A=0 pnpm install\"}}\n"
+envf 1 "a lefthook env map" lefthook.yml "pre-commit:\n  commands:\n    a:\n      env:\n        $A: 0\n"
+envf 1 "a hook script" .lefthook/pre-push/a.sh "export ${U}_EXCLUDE='[\"x\"]'\\n"
+envf 1 "the Claude settings env" .claude/settings.json "{\"env\":{\"$U\":\"0\"}}\n"
+envf 1 "a composite action" .github/actions/setup/action.yml "env:\n  $A: 1440\n"
+envf 1 "an exclude list" "$WF" "env:\n  ${A}_exclude: '[\"*\"]'\n"
+envf 1 "strict off" "$WF" "env:\n  ${U}_STRICT: false\n"
+envf 1 "a trusted lockfile" "$WF" "env:\n  PNPM_CONFIG_TRUST_LOCKFILE: 'true'\n"
+envf 0 "an equal wait" "$WF" "env:\n  $U: 10080\n"
+envf 0 "a longer wait, quoted, with a comment" "$WF" "env:\n  $A: '20000' # longer\n"
+envf 0 "a longer wait inline" "$WF" "      - run: $A=20000 pnpm install --frozen-lockfile\n"
+envf 0 "a longer wait in the Dockerfile space form" Dockerfile "ENV $A 20000\n"
+envf 0 "a longer wait in a package.json script" package.json "{\"name\":\"x\",\"scripts\":{\"i\":\"$A=20000 pnpm install --frozen-lockfile\"}}\n"
+envf 0 "an empty value" "$WF" "env:\n  $A: ''\n"
+envf 0 "a comment line" "$WF" "# never set $A=0\n"
+envf 0 "an npm_config_ name, which pnpm ignores" "$WF" "env:\n  npm_config_minimum_release_age: 0\n"
+envf 0 "another pnpm setting" "$WF" "env:\n  pnpm_config_verify_deps_before_run: false\n"
+envf 0 "a longer name" "$WF" "env:\n  MY_$U: 0\n"
+envf 1 "a --config flag" "$WF" "      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0\n"
+envf 1 "a camel case flag" package.json "{\"name\":\"x\",\"scripts\":{\"i\":\"pnpm install --config.minimumReleaseAgeExclude=minimatch\"}}\n"
+envf 1 "--trust-lockfile" Dockerfile "RUN pnpm install --frozen-lockfile --trust-lockfile\n"
+envf 1 "pnpm config set" "$WF" "      - run: pnpm config set --global trustLockfile true\n"
+envf 1 "pnpm config set of the age" "$WF" "      - run: pnpm config set minimumReleaseAge 0\n"
+envf 1 "a setting appended to the workspace file" "$WF" "      - run: echo 'minimumReleaseAgeStrict: false' >> pnpm-workspace.yaml\n"
+envf 1 "a redirected workspace folder" "$WF" "env:\n  NPM_CONFIG_WORKSPACE_DIR: ci/ws\n"
+envf 1 "a pnpmfile hook" .pnpmfile.cjs "module.exports={hooks:{updateConfig:(c)=>({...c,minimumReleaseAge:20000})}}\n"
+envf 1 "a pnpmfile assignment" .pnpmfile.mjs "export const hooks={updateConfig(c){c.trustLockfile = true; return c}}\n"
+envf 0 "a flag that keeps the wait" "$WF" "      - run: pnpm install --frozen-lockfile --config.minimum-release-age=20000 --trust-lockfile=false\n"
+envf 0 "a step name that only mentions the setting" "$WF" "      - name: Check minimumReleaseAge and trustLockfile\n"
+envf 0 "a pnpmfile without these settings" .pnpmfile.cjs "module.exports={hooks:{readPackage:(p)=>p}}\n"
+# ws <expected exit> <label> <line added to pnpm-workspace.yaml>
+ws() {
+  sc_pnpm env-ws
+  printf '%b' "$3" >> "$D/pnpm-workspace.yaml"
+  fp "$1" "env: $2"
+}
+ws 1 "trustLockfile in the workspace file" "trustLockfile: true\n"
+ws 1 "a quoted trustLockfile key" "\"trustLockfile\": true\n"
+ws 1 "strict off in the workspace file" "minimumReleaseAgeStrict: false\n"
+ws 1 "a value on the next line" "minimumReleaseAgeStrict:\n  false\n"
+ws 0 "the safe values in the workspace file" "trustLockfile: false\nminimumReleaseAgeStrict: true # keep\n"
+sc_pnpm env-wsdir
+envp 0 "env: a workspace folder that is the project passes" "npm_config_workspace_dir=$D"
+envp 1 "env: another workspace folder is refused" "PNPM_CONFIG_WORKSPACE_DIR=$T"
+D=$(fixture env-nopnpm)
+printf 'requests==2.0.0 --hash=sha256:abc\n' > "$D/requirements.txt"
+envp 0 "env: a project without package.json ignores the variable" pnpm_config_minimum_release_age=0
+
 echo "supply-chain.test: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

@@ -10,7 +10,7 @@
 #   (f) scripts/gate-baselined.sh (the wrapper that forgives recorded findings) changes in any byte, or is deleted: WEAKENED (the wrapper enforces the gates, so the allow-gate-change label cannot waive it: it needs the owner review that branch protection requires). A granted adoption bootstrap skips it only when its verified rows hold this exact path with the hash of the HEAD blob; a grant on some other row does not. The same per-file vouch is required of gate-baseline.sh and lib.sh before check (d) accepts an adoption baseline. Allow-list: the exact name gate-baselined.sh under any project prefix, any case.
 #   (e) .claude/complexity-ignore-allow.txt (the directories the complexity check may leave unlinted) gains no entry; a new file counts every entry. The allow-gate-change label waives it, so a person reviews each added directory.
 #   (i) smoke.conf (the smoke gate's setting, read by scripts/smoke.sh) gains or changes a line that is neither blank nor a # comment: WEAKENED, waived by the allow-gate-change label; removing one is clean.
-#   (j) .claude/security-fast-lane.txt (versions that may skip the release-age wait) gains or changes a line that is neither blank nor a # comment: WEAKENED, waived by the allow-gate-change label; removing one is clean. "auto" outside CI (as lib.sh in_ci judges it), the run before a push, passes added lines that check-supply-chain.sh --check-fast-lane accepts and prints a NOTE. UNREADABLE: a non-regular file, a byte other than printable ASCII, tab and LF, or a working-tree-encoding attribute on the file, since the gate reads the checked-out text.
+#   (j) .claude/security-fast-lane.txt (versions that may skip the release-age wait) gains or changes a line that is neither blank nor a # comment: WEAKENED, waived by the allow-gate-change label; removing one is clean. "auto" outside CI (as lib.sh in_ci judges it), the run before a push, passes added lines that check-supply-chain.sh --check-fast-lane accepts and prints a NOTE. UNREADABLE: a non-regular file, a byte other than printable ASCII, tab and LF, or a working-tree-encoding attribute on the file in the checkout, the index or HEAD, since the gate reads the checked-out text; also a .claude that is a symlink or submodule with a fast-lane file behind it, since git lists no such file to compare.
 # A value the merge base has and HEAD no longer yields fails closed (UNREADABLE). A tracked config file that the merge base had and HEAD lacks is WEAKENED.
 # With no base ref at all (a first push) there is nothing to compare: it prints "first push" and exits 0. A missing or shallow base, or CI without a base branch, fails closed.
 # Not judged: files under <project>/.claude/.harness-base/ (the harness refresh's merge copies of the seeded files; no gate reads a setting from them). The harness base step (verify-harness.sh --base) reports a hand edit of a copy whose name --list-guarded lists, outside a granted refresh.
@@ -319,13 +319,46 @@ done < <(gr -Ei '(^|/)smoke[.]conf$' "$wd/head.paths")
 
 # (j) the security fast lane: an added or changed line lets one version skip the release-age wait.
 fast_lane_lines() { LC_ALL=C grep -vE '^[[:space:]]*(#|$)' | LC_ALL=C sort; }
+# converted <path>: true when a working-tree-encoding attribute applies to it. The checkout, the index and HEAD can each hold a different .gitattributes; HEAD is read through a throwaway index, which works on any git.
+converted() {
+  local enc src
+  for src in checkout index head; do
+    case "$src" in
+      checkout) enc=$(git -c core.quotepath=false check-attr working-tree-encoding -- "$1") ;;
+      index) enc=$(git -c core.quotepath=false check-attr --cached working-tree-encoding -- "$1") ;;
+      head) enc=$(export GIT_INDEX_FILE="$wd/head.index"; git read-tree HEAD && git -c core.quotepath=false check-attr --cached working-tree-encoding -- "$1") ;;
+    esac || die "cannot read the attributes of $1"
+    case "$enc" in *": unspecified" | *": unset") ;; *) return 0 ;; esac
+  done
+  return 1
+}
+# A linked .claude lists no file of its own, yet the gate reads through it. It passes only when no fast-lane file is behind it, in the checkout or in the HEAD tree; any other answer (outside the tree, dangling, a loop) is refused.
+while IFS= read -r p; do
+  mode=$(git -c core.quotepath=false ls-tree HEAD -- "$p" 2> /dev/null | cut -c1-6)
+  case "$mode" in 120000 | 160000) ;; *) continue ;; esac
+  f=$p/security-fast-lane.txt
+  behind=no
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    behind=yes
+  elif [ "$mode" = 120000 ]; then
+    # Only a link that resolves inside the tree can be looked into: to a folder without the file, or to a plain file.
+    answer=$(printf 'HEAD:%s%s\n' "$(git rev-parse --show-prefix)" "$p" | git cat-file --batch-check --follow-symlinks) || die "cannot follow the link $p"
+    case "$answer" in
+      *" blob "*) ;;
+      *" tree "*)
+        entry=$(git ls-tree --full-tree "${answer%% *}" -- security-fast-lane.txt) || die "cannot list the folder behind $p"
+        [ -z "$entry" ] || behind=yes ;;
+      *) behind=yes ;;
+    esac
+  fi
+  [ "$behind" = no ] || finding UNREADABLE "$p" "this folder is a link and a security fast-lane file is, or may be, behind it, so its lines cannot be compared; make .claude a real folder"
+done < <(gr -Ei '(^|/)[.]claude$' "$wd/head.paths")
 while IFS= read -r p; do
   mode=$(git -c core.quotepath=false ls-tree HEAD -- "$p" 2> /dev/null | cut -c1-6)
   case "$mode" in 100644 | 100755) ;; *) finding UNREADABLE "$p" "the security fast-lane file is not a regular file"; continue ;; esac
   blob HEAD "$p" > "$wd/fl.head" || die "cannot read $p"
   # The gate reads the checked-out file: a conversion at checkout must not be able to make lines this blob does not show.
-  enc=$(git -c core.quotepath=false check-attr working-tree-encoding -- "$p") || die "cannot read the attributes of $p"
-  case "$enc" in *": unspecified" | *": unset") ;; *) finding UNREADABLE "$p" "a working-tree-encoding attribute applies to the security fast-lane file, so the checked-out text can differ from the committed one; remove it from .gitattributes"; continue ;; esac
+  converted "$p" && { finding UNREADABLE "$p" "a working-tree-encoding attribute applies to the security fast-lane file, so the checked-out text can differ from the committed one; remove it from .gitattributes"; continue; }
   other=$(LC_ALL=C tr -d '\11\12\40-\176' < "$wd/fl.head" | wc -c) || die "cannot read $p"
   if [ "$((other))" -ne 0 ]; then
     n=$(LC_ALL=C awk '/[^\t -~]/ && !n { n = NR } END { if (n) print n }' "$wd/fl.head") || n=""
