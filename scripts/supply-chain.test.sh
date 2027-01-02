@@ -1497,6 +1497,7 @@ for v in PNPM_CONFIG_PNPMFILE=x.cjs pnpm_config_global_pnpmfile=x.cjs; do
   envp 1 "env: $v in the gate's environment is refused" "$v"
 done
 # However pnpm is spelled or its line is punctuated, a config write is still one, and text after a "#" the shell reads as text still runs.
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
 for c in 'pnpm.exe config set minimumReleaseAge 0' 'pnpm.CMD config set trustLockfile true' 'PNPM config set -g trustLockfile true' \
   '`which pnpm` config set -g trustLockfile true' '$PM config set trustLockfile true' '${PNPM:-pnpm} config set -g trustLockfile true' \
   'pnpm -r --filter "a|b" config set -g trustLockfile true' 'pnpm config >/dev/null 2>&1 set -g trustLockfile true' \
@@ -1509,7 +1510,9 @@ for c in 'pnpm --env-file=.env.test exec playwright install' 'pnpm --env-file=.e
   'pnpm --env-file=.env.test run db:migrate -- --name add' "pnpm install --frozen-lockfile # don't pass --trust-lockfile here"; do
   run_line 0 "$c"
 done
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
 envf 1 "a pnpmfile string holding a #" .pnpmfile.cjs 'const s=`a # b`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
 envf 1 "a pnpmfile line that starts with #" .pnpmfile.cjs 'const s=`\n# a`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
 # hook <expected exit> <label> <hook text>: a pnpmfile that the workspace file names.
 hook() {
@@ -1520,6 +1523,7 @@ hook() {
   fp "$1" "env: $2"
 }
 hook 1 "a named pnpmfile that changes the wait" "module.exports={hooks:{updateConfig:(c)=>({...c,minimumReleaseAge:0})}}\n"
+# shellcheck disable=SC2016 # the shell text in these inputs must reach the gate unexpanded
 hook 1 "a named pnpmfile with a # inside a string" 'const s=`a # b`; module.exports={hooks:{updateConfig:(c)=>(c.minimumReleaseAge=0,c)}}\n'
 hook 0 "a named pnpmfile that leaves it alone" "module.exports={hooks:{readPackage:(p)=>p}}\n"
 sc_pnpm env-hookmissing
