@@ -31,6 +31,10 @@ scaffold_tree() {
   done
   # a <name>.tmpl source is the project file <name>
   find "$3" -name '*.tmpl' | while IFS= read -r f; do mv -- "$f" "${f%.tmpl}"; done
+  # the scaffold keeps only the stack's tc-only blocks
+  grep -rlE '^[[:space:]]*# tc-(only|end)' "$3" | while IFS= read -r f; do
+    bash "$REPO_ROOT/skills/scaffold/shared/strip-stack-blocks.sh" "$1" "$f" > "$T/stripped" && cat "$T/stripped" > "$f"
+  done
   # a generated project carries a real name where the template holds a placeholder
   python3 - "$3" "$REPO_ROOT/tests/golden/placeholders.env" <<'PY'
 import os, sys
@@ -571,6 +575,40 @@ else
 fi
 python3 "$STORE" load "$REPO_ROOT/tests/golden" "$T/p4view" > /dev/null 2>&1
 check 0 "$?" "case_collision_P4_real_store_loads"
+
+# a project written by the real copy script passes --tree on every stack, after the guide's own edits
+for stack in nestjs nextjs vite-react fastapi; do
+  p="$T/tc-$stack"; mkdir -p "$p"
+  for part in stack base agents settings ci late; do
+    host=""; [[ $part == ci ]] && host=github
+    TC_STACK=$stack TC_PART=$part TC_CI=$host bash "$REPO_ROOT/skills/scaffold/shared/tc-copy.sh" "$p" > "$T/tc.log" 2>&1 || { echo "FAIL: tc-copy $stack $part: $(tail -3 "$T/tc.log")"; FAIL=$((FAIL + 1)); }
+  done
+  case $stack in
+    vite-react) printf '// brand\n' >> "$p/src/components/widgets/brand-text.tsx" ;;
+    fastapi) printf 'EXTRA_SETTING=1\n' >> "$p/.env.example" ;;
+  esac
+  out=$(bash "$CHECK" --tree "$p" "$stack-github" 2>&1); ec=$?
+  check 0 "$ec" "tree_copied_by_tc_copy_passes_$stack ($out)"
+done
+
+# the resolved comparison still rejects a copy that kept another stack's blocks
+cp "$REPO_ROOT/skills/scaffold/shared/template/.claude/gates.txt" "$T/tc-nextjs/.claude/gates.txt"
+out=$(bash "$CHECK" --tree "$T/tc-nextjs" nextjs-github 2>&1); ec=$?
+check 1 "$ec" "tree_unresolved_tc_only_blocks_fail: exit"
+check "MISMATCH nextjs-github .claude/gates.txt" "$(grep '^MISMATCH' <<< "$out")" "tree_unresolved_tc_only_blocks_fail: MISMATCH line"
+
+# a formatter rewrite of knip.jsonc (pnpm format in the guide) is compared after formatting; the stub
+# formatter drops newlines, blanks and trailing commas
+mkdir -p "$T/fmtbin"
+cat > "$T/fmtbin/npx" <<'SH'
+#!/usr/bin/env bash
+tr -d ' \n' | sed -e 's/,]/]/g' -e 's/,}/}/g'
+SH
+chmod +x "$T/fmtbin/npx"
+k="$T/tc-vite-react/knip.jsonc"
+sed 's/"ignoreDependencies": \[/&\n    /' "$k" > "$T/knip.new" && cp "$T/knip.new" "$k"
+out=$(PATH="$T/fmtbin:$PATH" bash "$CHECK" --tree "$T/tc-vite-react" vite-react-github 2>&1); ec=$?
+check 0 "$ec" "tree_formatted_knip_jsonc_passes ($out)"
 
 echo "check-golden.test: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

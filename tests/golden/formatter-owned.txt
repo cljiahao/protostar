@@ -7,6 +7,6 @@ prettier src/ ts,tsx,js,mjs,cjs,css,json,md
 prettier test/ ts,tsx,js,mjs,json
 prettier scripts/ mjs,js
 prettier docs/ md
-prettier . ts,mjs,json,md,yaml
+prettier . ts,mjs,json,jsonc,md,yaml
 ruff src/ py
 ruff test/ py

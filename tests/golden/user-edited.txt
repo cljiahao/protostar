@@ -11,8 +11,10 @@ nextjs src/components/widgets/brand-text.tsx   # nextjs/source-files.md Step 2 (
 vite-react index.html   # vite-react/source-files.md Step 2 (title)
 vite-react src/components/layout/navbar.tsx   # vite-react/source-files.md Step 2
 vite-react src/components/layout/site-footer.tsx   # vite-react/source-files.md Step 2
+vite-react src/components/widgets/brand-text.tsx   # vite-react/source-files.md Step 2 (brand text)
 vite-react src/pages/home.tsx   # vite-react/source-files.md Step 2 (heading)
 nestjs src/config/env.config.ts   # nestjs/source-files.md Step 2 (PROJECT_NAME default)
 nestjs .env.example   # nestjs/source-files.md Step 2 (PROJECT_NAME)
 fastapi src/core/config.py   # fastapi/source-files.md Step 2 (CommonSettings defaults)
+fastapi .env.example   # fastapi/source-files.md Step 2 (PROJECT_NAME, PROJECT_VERSION)
 fastapi src/.env.default     # fastapi/source-files.md Step 2 (name and version, copied to src/.env)
